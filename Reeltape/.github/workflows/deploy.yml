@@ -1,0 +1,69 @@
+name: Deploy to GitHub Pages
+
+# Builds the Vite project and publishes dist/ to GitHub Pages every time
+# main is pushed to. No manual build/upload step needed — just push.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Determine base path
+        id: basepath
+        run: |
+          if [[ "${{ github.event.repository.name }}" == *".github.io" ]]; then
+            echo "value=/" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=/${{ github.event.repository.name }}/" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build
+        # A GitHub Pages *project* site is served from
+        # https://<user>.github.io/<repo>/ — so the build needs every
+        # asset URL prefixed with /<repo>/. A *user/org* site (a repo
+        # literally named <user>.github.io) is served from the domain
+        # root instead, so base must be "/" there. The step above picks
+        # the right one automatically — nothing to edit by hand either way.
+        run: npm run build
+        env:
+          VITE_BASE_PATH: ${{ steps.basepath.outputs.value }}
+
+      - name: Upload build artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

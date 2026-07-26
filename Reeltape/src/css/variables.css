@@ -1,0 +1,36 @@
+:root {
+  /* Dark theme (default) — warm studio palette from the original Reeltape */
+  --bg: #14120F;
+  --panel: #1D1A15;
+  --panel-raised: #24201A;
+  --panel-2: #2A251C;
+  --cream: #F2EAD8;
+  --cream-dim: #B8AF9C;
+  --amber: #E8A33D;
+  --amber-dim: #8A6323;
+  --red: #C0392B;
+  --teal: #3E7C7C;
+  --green: #4A9B6E;
+  --line: #33301F;
+  --radius: 10px;
+  --radius-sm: 6px;
+  --font-display: 'Space Grotesk', sans-serif;
+  --font-body: 'Inter', sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+  --shadow-panel: 0 8px 24px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.03);
+  --transition-fast: 120ms ease;
+  --transition-med: 220ms ease;
+}
+
+[data-theme="light"] {
+  --bg: #F4F0E6;
+  --panel: #FFFFFF;
+  --panel-raised: #FBF8F0;
+  --panel-2: #F0EBDD;
+  --cream: #1F1B14;
+  --cream-dim: #6B6252;
+  --amber: #C97F1F;
+  --amber-dim: #E8CFA0;
+  --line: #E3DBC7;
+  --shadow-panel: 0 4px 14px rgba(60,50,20,0.08), inset 0 1px 0 rgba(255,255,255,0.6);
+}

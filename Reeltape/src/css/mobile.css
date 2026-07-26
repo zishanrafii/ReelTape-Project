@@ -1,0 +1,121 @@
+/* Phase 9 — Mobile Experience.
+   Floating Mixer / floating Piano panels, orientation-aware layout,
+   and native-app-style touch polish. Loaded after responsive.css so it
+   can refine, not fight, the existing mobile-first rules there. */
+
+/* ---------- Floating panels (Mixer / Piano) ---------- */
+.floating-panel {
+  position: fixed;
+  width: min(280px, 82vw);
+  max-height: 70vh;
+  background: var(--panel-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-panel);
+  z-index: 400;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  touch-action: none; /* header drag owns touch gestures, not the page */
+}
+.floating-panel.collapsed { max-height: unset; }
+
+.floating-panel-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--panel-2);
+  cursor: grab;
+  user-select: none;
+  border-bottom: 1px solid var(--line);
+}
+.floating-panel-header:active { cursor: grabbing; }
+.floating-panel-title {
+  flex: 1;
+  font-family: var(--font-display);
+  font-size: 13px;
+  color: var(--cream);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.floating-panel-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  line-height: 1;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--cream-dim);
+}
+
+.floating-panel-body {
+  padding: 8px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  touch-action: pan-y;
+}
+
+/* Compact strips inside the floating Mixer */
+.mini-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.mini-strip:last-child { border-bottom: none; }
+.mini-strip .mini-strip-name {
+  flex: 1;
+  font-size: 12px;
+  color: var(--cream);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mini-strip input[type="range"] { width: 74px; }
+.mini-strip button.mini-toggle {
+  width: 26px; height: 26px; padding: 0; font-size: 11px;
+  border-radius: var(--radius-sm); border: 1px solid var(--line);
+  background: transparent; color: var(--cream-dim);
+}
+.mini-strip button.mini-toggle.on-mute { background: var(--red); color: #fff; border-color: var(--red); }
+.mini-strip button.mini-toggle.on-solo { background: var(--amber); color: #14120F; border-color: var(--amber); }
+
+/* Floating Piano's mini octave controls */
+.floating-piano-controls {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+/* Header trigger buttons for the floating panels — visible everywhere,
+   but this is the feature a touch user actually reaches for. */
+.floating-toggle-btn.active { background: var(--amber); color: #14120F; border-color: var(--amber); }
+
+/* ---------- Native-app feel: no rubber-band overscroll glow, no callouts,
+   momentum scrolling on panels only, no accidental text selection while
+   dragging clips/faders/panels. ---------- */
+html, body { overscroll-behavior-y: contain; }
+.app-shell { -webkit-tap-highlight-color: transparent; }
+.floating-panel, .clip, .channel-strip, .timeline-toolbar { -webkit-user-select: none; user-select: none; }
+.view { -webkit-overflow-scrolling: touch; }
+
+/* ---------- Orientation-aware layout ---------- */
+body.is-landscape .app-shell {
+  padding-left: max(8px, env(safe-area-inset-left));
+  padding-right: max(8px, env(safe-area-inset-right));
+}
+body.is-landscape header.app-header h1 { font-size: 20px; }
+body.is-landscape .tabs { overflow-x: auto; flex-wrap: nowrap; }
+body.is-landscape #timelineContainer { max-height: 46vh; overflow-y: auto; }
+body.is-landscape .floating-panel { max-height: 60vh; }
+
+/* Small phones in portrait: give the timeline / piano roll more room by
+   trimming panel padding rather than shrinking touch targets. */
+@media (max-width: 480px) and (pointer: coarse) {
+  body.is-portrait .panel { padding: 10px; }
+  .floating-panel { width: min(260px, 88vw); }
+}

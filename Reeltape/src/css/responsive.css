@@ -1,0 +1,27 @@
+/* Mobile-first base is in layout.css/components.css. Scale up from there. */
+
+@media (min-width: 640px) {
+  .grid-2-sm { grid-template-columns: 1fr 1fr; }
+  header.app-header h1 { font-size: 30px; }
+}
+
+@media (min-width: 900px) {
+  .app-shell { padding: 0 8px; }
+  .grid-3 { grid-template-columns: repeat(3, 1fr); }
+  body { padding-bottom: 96px; }
+}
+
+@media (max-width: 480px) {
+  .grid-2 { grid-template-columns: 1fr; }
+  .grid-3 { grid-template-columns: 1fr 1fr; }
+  .channel-strip { width: 78px; }
+  header.app-header h1 { font-size: 20px; }
+  .vu-meter { width: 96px; height: 60px; }
+}
+
+/* Touch-friendly targets on coarse pointers (phones/tablets) */
+@media (pointer: coarse) {
+  button { padding: 10px 14px; }
+  button.icon-btn { width: 46px; height: 46px; }
+  input[type="range"]::-webkit-slider-thumb { width: 20px; height: 20px; }
+}

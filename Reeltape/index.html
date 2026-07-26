@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Reeltape — Recording Studio</title>
+<meta name="description" content="A multi-track browser recording studio: record, mix, apply effects, sync lyrics, and export your songs.">
+<meta name="theme-color" content="#14120F">
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" href="./icons/icon-192.svg">
+<link rel="apple-touch-icon" href="./icons/icon-192.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./src/css/variables.css">
+<link rel="stylesheet" href="./src/css/layout.css">
+<link rel="stylesheet" href="./src/css/components.css">
+<link rel="stylesheet" href="./src/css/responsive.css">
+<link rel="stylesheet" href="./src/css/mobile.css">
+</head>
+<body>
+<div class="app-shell">
+
+  <header class="app-header">
+    <div class="brand">
+      <div class="eyebrow">Song Recording Studio</div>
+      <h1 class="display-font">Reeltape</h1>
+    </div>
+    <div class="header-actions">
+      <button id="floatingMixerBtn" class="ghost floating-toggle-btn" title="Floating Mixer">🎚︎</button>
+      <button id="floatingPianoBtn" class="ghost floating-toggle-btn" title="Floating Piano">🎹︎</button>
+      <button id="themeToggleBtn" class="ghost" title="Toggle theme">🌓</button>
+      <button id="installBtn" class="ghost" style="display:none" title="Install app">⬇ Install</button>
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button data-tab="record" class="active">● Record</button>
+    <button data-tab="mixer">🎚 Mixer</button>
+    <button data-tab="timeline">▤ Timeline</button>
+    <button data-tab="midi">🎹 MIDI</button>
+    <button data-tab="effects">✦ Effects</button>
+    <button data-tab="lyrics">✎ Lyrics</button>
+    <button data-tab="ai">✦ AI Studio</button>
+    <button data-tab="export">⇩ Export</button>
+    <button data-tab="projects">🗂 Projects</button>
+    <button data-tab="plugins">🧩 Plugins</button>
+  </nav>
+
+  <!-- RECORD -->
+  <section class="view active" id="view-record">
+    <div class="panel">
+      <div class="row" style="align-items:flex-start; gap:16px;">
+        <div class="vu-meter">
+          <svg viewBox="0 0 120 72">
+            <path d="M10,68 A50,50 0 0,1 110,68" fill="none" stroke="#33301F" stroke-width="2"/>
+            <g id="vuNeedle" class="vu-needle">
+              <line x1="60" y1="68" x2="60" y2="18" stroke="#E8A33D" stroke-width="2"/>
+            </g>
+            <circle cx="60" cy="68" r="3" fill="#E8A33D"/>
+          </svg>
+          <div class="vu-label">VU</div>
+        </div>
+        <div style="flex:1; min-width:0;">
+          <div class="status-line">
+            <span id="recDot" class="rec-dot"></span>
+            <span id="statusText" class="mono">Ready</span>
+          </div>
+          <div id="timecode" class="mono display-font" style="font-size:28px; margin-top:4px;">00:00.0</div>
+          <div id="permNote" class="badge" style="margin-top:6px;">Mic access needed — tap Record to allow</div>
+        </div>
+      </div>
+      <canvas id="liveCanvas" class="waveform" style="margin-top:12px;"></canvas>
+    </div>
+
+    <div class="panel">
+      <h2>Input</h2>
+      <div class="grid-2">
+        <div class="slider-row">
+          <div class="slider-label"><span>Input Gain</span><span id="gainVal">100%</span></div>
+          <input type="range" id="gainSlider" min="0" max="200" value="100">
+        </div>
+        <div class="slider-row">
+          <div class="slider-label"><span>Noise Gate</span><span id="gateVal">Off</span></div>
+          <input type="range" id="gateSlider" min="0" max="100" value="0">
+        </div>
+      </div>
+      <div class="row wrap" style="margin-top:10px;">
+        <button id="monitorBtn">🎧 Monitor: Off</button>
+        <button id="autoGainBtn">⚙ Auto Gain</button>
+        <button id="noiseReduceBtn">🧹 Noise Reduction</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Tempo</h2>
+      <div class="grid-2">
+        <div class="slider-row">
+          <div class="slider-label"><span>BPM</span><span id="bpmVal">100 BPM</span></div>
+          <input type="range" id="bpmSlider" min="40" max="220" value="100">
+        </div>
+        <div class="stack" style="gap:6px;">
+          <label class="badge" style="width:fit-content;">Count-in</label>
+          <select id="countInSelect">
+            <option value="0">Off</option>
+            <option value="4" selected>4 beats</option>
+            <option value="8">8 beats</option>
+          </select>
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <button id="metroBtn">🥁 Metronome</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Background Track</h2>
+      <div class="row wrap">
+        <button id="bgUploadBtn">📂 Import</button>
+        <span id="bgFileLabel" class="badge">No file</span>
+        <button id="bgPlayBtn" disabled>▶ Preview</button>
+        <button id="bgIncludeBtn" disabled>Include in recording: Off</button>
+      </div>
+      <input type="file" id="bgFileInput" accept="audio/*" style="display:none">
+      <div class="slider-row" style="margin-top:10px;">
+        <div class="slider-label"><span>Background Volume</span><span id="bgVolVal">70%</span></div>
+        <input type="range" id="bgVolSlider" min="0" max="100" value="70">
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Take Manager <span class="sub" id="takeCountLabel"></span></h2>
+      <div id="takesList" class="stack"></div>
+      <div id="takesEmptyState" class="empty-state">No takes yet. Record your first one above.</div>
+    </div>
+  </section>
+
+  <!-- MIXER -->
+  <section class="view" id="view-mixer">
+    <div class="panel">
+      <h2>Mixer Console <span class="sub">input gain · fader · pan · output gain · sends · automation</span></h2>
+      <div id="mixerConsole" class="mixer-console pro"></div>
+      <div id="mixerEmptyState" class="empty-state">Record a take to see it here.</div>
+    </div>
+    <div class="panel">
+      <h2>Buses <span class="sub">group + FX send/return channels</span></h2>
+      <div class="row wrap">
+        <button id="addGroupBusBtn">➕ Group Bus</button>
+        <button id="addAuxBusBtn">➕ Aux / FX Send Bus</button>
+      </div>
+      <div id="busConsole" class="mixer-console pro"></div>
+    </div>
+    <div class="panel">
+      <h2>Master <span class="sub">peak · RMS · LUFS (approx.) · correlation</span></h2>
+      <div id="masterStrip" class="mixer-console pro"></div>
+    </div>
+    <div class="panel">
+      <h2>FX Rack <span class="sub" id="fxRackTargetLabel">select a track or bus strip</span></h2>
+      <div class="row wrap">
+        <select id="fxAddSelect"></select>
+        <button id="fxAddBtn">➕ Add Effect</button>
+      </div>
+      <div id="fxRackList" class="fx-rack-list"></div>
+    </div>
+    <div class="panel">
+      <h2>Layer Mix</h2>
+      <div class="row wrap">
+        <button id="mixDownBtn" class="primary">⬇ Render Mixdown</button>
+        <button id="mixClearBtn">✕ Clear all tracks</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- TIMELINE -->
+  <section class="view" id="view-timeline">
+    <div class="panel">
+      <h2>Timeline <span class="sub">drag clips · trim edges · bars &amp; beats</span></h2>
+      <div class="row wrap" style="margin-bottom:6px;">
+        <button id="zoomOutBtn">➖ Zoom</button>
+        <button id="zoomInBtn">➕ Zoom</button>
+        <label class="row" style="gap:6px; align-items:center;">
+          <span class="sub" style="min-width:auto;">〰 Waveform</span>
+          <input type="range" id="waveZoomSlider" min="30" max="400" value="100" style="width:80px;">
+        </label>
+        <button id="snapToggleBtn" class="on">🧲 Snap: On</button>
+        <button id="rippleToggleBtn">🌊 Ripple: Off</button>
+        <button id="splitBtn">✂ Split at playhead</button>
+        <button id="mergeBtn">🔗 Merge selected</button>
+      </div>
+      <div class="row wrap" style="margin-bottom:10px;">
+        <button id="copyClipBtn">⧉ Copy</button>
+        <button id="pasteClipBtn">📋 Paste at playhead</button>
+        <button id="duplicateClipBtn">⎘ Duplicate</button>
+        <button id="deleteClipBtn">🗑 Delete selected</button>
+        <button id="quantizeBtn">▦ Quantize</button>
+        <button id="groupClipsBtn">📁 Group selected</button>
+        <span class="badge" id="selectionCount">0 selected</span>
+      </div>
+      <div class="row wrap" style="margin-bottom:10px;">
+        <button id="loopToggleBtn">🔁 Loop: Off</button>
+        <button id="loopFromSelectionBtn">🔁 Set loop from selection</button>
+        <button id="punchRecordBtn">🎯 Punch Record over selection</button>
+      </div>
+      <div id="timelineContainer"></div>
+    </div>
+  </section>
+
+  <!-- MIDI STUDIO (Phase 4) -->
+  <section class="view" id="view-midi">
+    <div class="panel">
+      <h2>MIDI Studio</h2>
+      <p class="empty-state" style="text-align:left; padding:0 0 10px;">
+        Synth/Bass/Guitar/Orchestra are real synthesized patches (oscillators + ADSR envelopes,
+        Guitar uses a Karplus-Strong plucked-string model) — not sampled recordings. Load your own
+        audio into the Sampler for real recorded playback. "Bounce to Track" renders the clip through
+        its instrument and drops it into the Mixer as a normal track, so it plugs into every
+        existing Track/Bus/FX/automation feature.
+      </p>
+      <div class="row wrap">
+        <label>Clip: <select id="midiClipSelect"></select></label>
+        <button id="midiNewClipBtn">＋ New Clip</button>
+        <button id="midiDeleteClipBtn">🗑 Delete Clip</button>
+        <label>Instrument:
+          <select id="midiInstrumentSelect">
+            <option value="synth">Virtual Synth</option>
+            <option value="bass">Bass</option>
+            <option value="guitar">Guitar (plucked)</option>
+            <option value="orchestra">Orchestra (string pad)</option>
+            <option value="sampler">Sampler (your own sample)</option>
+          </select>
+        </label>
+        <input type="file" id="midiSamplerFile" accept="audio/*" style="display:none;">
+        <button id="midiSamplerLoadBtn" style="display:none;">📂 Load Sample</button>
+        <span id="midiSamplerName" class="badge"></span>
+      </div>
+      <div class="row wrap" style="margin-top:8px;">
+        <button id="midiPlayBtn" class="primary">▶ Play Clip</button>
+        <button id="midiStopBtn">■ Stop</button>
+        <label><input type="checkbox" id="midiLoopToggle" checked> Loop</label>
+        <label>Snap:
+          <select id="midiSnapSelect">
+            <option value="1">1/4</option>
+            <option value="0.5">1/8</option>
+            <option value="0.25" selected>1/16</option>
+          </select>
+        </label>
+        <label>Tool:
+          <select id="midiToolSelect">
+            <option value="draw">✏ Draw</option>
+            <option value="erase">🧽 Erase</option>
+          </select>
+        </label>
+        <button id="midiClearBtn">Clear notes</button>
+        <button id="midiBounceBtn" class="primary">⇩ Bounce to Track</button>
+      </div>
+
+      <h3 style="margin-top:16px;">Piano Roll</h3>
+      <div id="pianoRollWrap" style="overflow-x:auto; border:1px solid var(--border,#333);">
+        <canvas id="pianoRollCanvas" height="420" style="display:block;"></canvas>
+      </div>
+      <div style="overflow-x:auto;">
+        <canvas id="pianoRollVelocity" height="60" style="display:block;"></canvas>
+      </div>
+
+      <h3 style="margin-top:16px;">On-screen Keyboard</h3>
+      <p class="empty-state" style="text-align:left; padding:0 0 6px;">
+        Click/tap keys, use a connected MIDI keyboard, or play with your computer keyboard
+        (Z–M = white/black keys, Q row = the next octave up).
+      </p>
+      <div class="row wrap">
+        <button id="midiOctaveDownBtn">⬇ Octave</button>
+        <button id="midiOctaveUpBtn">⬆ Octave</button>
+        <label><input type="checkbox" id="midiRecordArmToggle"> Arm for recording (plays into the clip above)</label>
+        <span id="midiHardwareStatus" class="badge"></span>
+      </div>
+      <div id="pianoKeyboard" style="position:relative; height:110px; margin:10px 0;"></div>
+
+      <h3 style="margin-top:16px;">Drum Machine</h3>
+      <div class="row wrap">
+        <button id="drumPlayBtn" class="primary">▶ Play Pattern</button>
+        <button id="drumStopBtn">■ Stop</button>
+        <label>Steps:
+          <select id="drumStepsSelect">
+            <option value="16" selected>16</option>
+            <option value="32">32</option>
+          </select>
+        </label>
+        <button id="drumClearBtn">Clear pattern</button>
+        <button id="drumBounceBtn" class="primary">⇩ Bounce Pattern to Track</button>
+      </div>
+      <div id="drumGrid" style="margin-top:10px;"></div>
+      <p class="empty-state" style="text-align:left; padding:6px 0 0;">
+        Every pad is synthesized live from oscillators and filtered noise — no drum sample pack is bundled.
+      </p>
+    </div>
+  </section>
+
+  <!-- EFFECTS -->
+  <section class="view" id="view-effects">
+    <div class="panel">
+      <h2>Preset</h2>
+      <select id="presetSelect">
+        <option value="dry">Dry</option>
+        <option value="radio">Radio Voice</option>
+        <option value="hall">Concert Hall</option>
+        <option value="stadium">Stadium</option>
+        <option value="doubler">Vocal Doubler</option>
+        <option value="deep">Deep Voice</option>
+        <option value="chipmunk">Chipmunk</option>
+      </select>
+    </div>
+
+    <div class="panel">
+      <h2>Parametric EQ</h2>
+      <div class="grid-3">
+        <div class="slider-row"><div class="slider-label"><span>Low</span><span id="eqLowVal">0dB</span></div><input type="range" id="eqLow" min="-12" max="12" value="0"></div>
+        <div class="slider-row"><div class="slider-label"><span>Mid</span><span id="eqMidVal">0dB</span></div><input type="range" id="eqMid" min="-12" max="12" value="0"></div>
+        <div class="slider-row"><div class="slider-label"><span>High</span><span id="eqHighVal">0dB</span></div><input type="range" id="eqHigh" min="-12" max="12" value="0"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Dynamics</h2>
+      <div class="grid-2">
+        <div class="slider-row"><div class="slider-label"><span>Compressor</span><span id="compVal">Off</span></div><input type="range" id="compSlider" min="0" max="1" value="0"></div>
+        <div class="slider-row"><div class="slider-label"><span>Limiter</span><span id="limiterVal">Off</span></div><input type="range" id="limiterSlider" min="0" max="1" value="0"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Space</h2>
+      <div class="grid-2">
+        <div class="slider-row"><div class="slider-label"><span>Reverb</span><span id="reverbVal">0%</span></div><input type="range" id="reverbSlider" min="0" max="100" value="0"></div>
+        <div class="slider-row"><div class="slider-label"><span>Delay</span><span id="delayVal">0%</span></div><input type="range" id="delaySlider" min="0" max="100" value="0"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Modulation &amp; Color</h2>
+      <div class="grid-2">
+        <div class="stack" style="gap:6px;">
+          <label class="badge" style="width:fit-content;">Mode</label>
+          <select id="modSelect">
+            <option value="off">Off</option>
+            <option value="chorus">Chorus</option>
+            <option value="flanger">Flanger</option>
+            <option value="phaser">Phaser</option>
+          </select>
+        </div>
+        <div class="slider-row"><div class="slider-label"><span>Amount</span><span id="modAmountVal">0%</span></div><input type="range" id="modAmountSlider" min="0" max="100" value="0"></div>
+      </div>
+      <div class="grid-2" style="margin-top:10px;">
+        <div class="slider-row"><div class="slider-label"><span>Saturation</span><span id="satVal">0%</span></div><input type="range" id="satSlider" min="0" max="100" value="0"></div>
+        <div class="slider-row"><div class="slider-label"><span>Stereo Width</span><span id="widthVal">Center</span></div><input type="range" id="widthSlider" min="-100" max="100" value="0"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Pitch <span class="sub">tape-style (speed-linked)</span></h2>
+      <div class="slider-row"><div class="slider-label"><span>Semitones</span><span id="pitchVal">+0 st</span></div><input type="range" id="pitchSlider" min="-12" max="12" value="0"></div>
+    </div>
+
+    <div class="panel">
+      <h2>AI Tools <span class="badge roadmap">roadmap</span></h2>
+      <p class="empty-state" style="text-align:left; padding:0 0 10px;">
+        Real AI noise cleanup, voice enhancement, key/chord detection need a trained model shipped as WASM/TF.js —
+        not something that can run credibly from browser-native APIs alone. BPM detection below uses a genuine
+        (if approximate) autocorrelation estimate; the rest are placeholders until a model is bundled.
+      </p>
+      <div class="row wrap">
+        <button id="bpmDetectBtn">🎵 Estimate BPM</button>
+        <button disabled title="Roadmap — needs a bundled model">🧠 AI Noise Cleaner</button>
+        <button disabled title="Roadmap — needs a bundled model">🎙 AI Voice Enhance</button>
+        <button disabled title="Roadmap — needs a bundled model">🎼 Key Detection</button>
+        <button disabled title="Roadmap — needs a bundled model">🎹 Chord Detection</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- LYRICS -->
+  <section class="view" id="view-lyrics">
+    <div class="panel" id="lyricsEditView">
+      <h2>Lyrics</h2>
+      <textarea id="lyricsInput" rows="8" style="width:100%; background:var(--panel-2); color:var(--cream); border:1px solid var(--line); border-radius:6px; padding:10px; font-family:inherit;" placeholder="Paste your lyrics, one line at a time..."></textarea>
+      <div class="grid-2" style="margin-top:10px;">
+        <input type="text" id="keyInput" placeholder="Key (e.g. G major)">
+        <input type="text" id="chordsInput" placeholder="Chords line (e.g. G  D  Em  C)">
+      </div>
+      <div class="row wrap" style="margin-top:10px;">
+        <button id="lyricsShowBtn" class="primary">▶ Reading mode</button>
+        <button id="lyricsClearBtn">✕ Clear</button>
+        <button id="lrcImportBtn" class="ghost">📥 Import .lrc</button>
+        <input type="file" id="lrcImportInput" accept=".lrc" style="display:none;">
+      </div>
+    </div>
+
+    <div class="panel" id="lyricsDisplayView" style="display:none;">
+      <div class="row between">
+        <h2>Lyrics <span class="sub" id="lyricsModeLabel">Reading</span></h2>
+        <button id="lyricsEditBtn" class="ghost">✎ Edit</button>
+      </div>
+      <div id="chordStrip" class="chord-strip" style="display:none;"></div>
+      <div class="row wrap" style="margin-bottom:10px;">
+        <div class="row" style="gap:6px;">
+          <button id="transposeDownBtn">♭ -1</button>
+          <span id="transposeVal" class="badge">0</span>
+          <button id="transposeUpBtn">♯ +1</button>
+        </div>
+        <button id="teleprompterBtn">📺 Teleprompter</button>
+        <button id="teleprompterMirrorBtn" title="Mirror flip (for teleprompter glass rigs)">🪞 Mirror</button>
+        <button id="singerModeBtn">🎤 Singer mode</button>
+        <button id="lrcExportBtn" class="ghost">📤 Export .lrc</button>
+      </div>
+      <div id="lyricsBox" class="lyrics-box">
+        <div id="lyricsText"></div>
+      </div>
+      <div class="grid-2" style="margin-top:10px;">
+        <div class="slider-row"><div class="slider-label"><span>Text size</span><span id="lyricsSizeVal">18px</span></div><input type="range" id="lyricsSizeSlider" min="14" max="36" value="18"></div>
+        <div class="slider-row"><div class="slider-label"><span>Scroll speed</span><span id="scrollSpeedVal">Medium</span></div><input type="range" id="scrollSpeedSlider" min="0" max="4" value="2"></div>
+      </div>
+      <div class="row wrap" style="margin-top:10px;">
+        <button id="scrollToggleBtn">▶ Auto-scroll</button>
+        <button id="scrollResetBtn">⤒ Top</button>
+      </div>
+      <div class="row wrap" style="margin-top:10px; border-top:1px solid var(--line); padding-top:10px;">
+        <button id="tagStartBtn">🎯 Tag timestamps</button>
+        <button id="tapBtn" style="display:none;">👆 Tap</button>
+        <button id="tagStopBtn" style="display:none;">■ Done tagging</button>
+        <button id="previewTimingBtn" disabled>⏱ Preview timing</button>
+        <button id="clearTagsBtn" disabled>✕ Clear tags</button>
+      </div>
+      <div id="tagStatus" class="badge" style="margin-top:8px;"></div>
+
+      <div class="row wrap" style="margin-top:10px; border-top:1px solid var(--line); padding-top:10px;">
+        <button id="wordTagStartBtn">🎯 Tag word-by-word (karaoke)</button>
+        <button id="wordTapBtn" style="display:none;">👆 Tap word</button>
+        <button id="wordTagStopBtn" style="display:none;">■ Done</button>
+        <button id="clearWordTagsBtn" disabled>✕ Clear word tags</button>
+      </div>
+      <div id="wordTagStatus" class="badge" style="margin-top:8px;"></div>
+
+      <div class="row wrap" style="margin-top:10px; border-top:1px solid var(--line); padding-top:10px;">
+        <button id="chordEditorToggleBtn">🎸 Chord editor</button>
+        <button id="chordDetectFillBtn" title="Detect chords from the current mix and place them on tagged lines">🪄 Auto-fill from audio</button>
+      </div>
+      <div id="chordEditorPanel" class="panel-inset" style="display:none; margin-top:8px;">
+        <div class="sub" style="margin-bottom:6px;">Click a spot on a line below to place a chord there. Click an existing chord to edit or remove it.</div>
+        <div id="chordEditorLines"></div>
+        <div id="chordEditorStatus" class="badge" style="margin-top:8px;"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- AI STUDIO (Phase 5) -->
+  <section class="view" id="view-ai">
+    <div class="panel">
+      <h2>AI Studio <span class="sub">analysis &amp; processing tools</span></h2>
+      <p class="empty-state" style="text-align:left; padding:0 0 10px;">
+        Tools marked <strong>Ready</strong> run real signal analysis/processing right now (chroma-based
+        key/chord detection, autocorrelation BPM detection, a rule-based mastering chain — see each
+        card's method note). Tools marked <strong>Placeholder</strong> genuinely require a trained
+        model (TensorFlow.js/ONNX) that isn't bundled with this project; they report exactly what's
+        missing instead of faking a result.
+      </p>
+      <div id="aiStudioContainer"></div>
+    </div>
+  </section>
+
+  <!-- EXPORT -->
+  <section class="view" id="view-export">
+    <div class="panel">
+      <h2>Export Mix</h2>
+      <p class="empty-state" style="text-align:left; padding:0 0 10px;">
+        WAV, MP3, OGG/WEBM, and (where the browser supports it) native AAC are fully real
+        encodes done in your browser. FLAC needs a bundled codec library that isn't
+        included yet — see the README before relying on it.
+      </p>
+      <div id="exportFormatList" class="row wrap"></div>
+      <div class="row" style="margin-top:12px;">
+        <button id="exportBtn" class="primary">⬇ Export Mixdown</button>
+        <span id="exportStatus" class="badge"></span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Stems Export</h2>
+      <p class="empty-state" style="text-align:left; padding:0 0 10px;">
+        Every track rendered and encoded on its own (its own gain/pan/trim applied,
+        nobody else's), bundled into one ZIP.
+      </p>
+      <div class="row wrap">
+        <select id="stemsFormatSelect">
+          <option value="wav">WAV</option>
+          <option value="mp3">MP3</option>
+          <option value="ogg">OGG (Opus)</option>
+          <option value="webm">WEBM (Opus)</option>
+        </select>
+        <button id="exportStemsBtn">⬇ Export Stems (.zip)</button>
+        <span id="stemsExportStatus" class="badge"></span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Video Export</h2>
+      <p class="empty-state" style="text-align:left; padding:0 0 10px;">
+        A real WEBM video: animated waveform drawn to canvas, muxed with the
+        actual mixdown audio via MediaRecorder. Takes as long as the song.
+      </p>
+      <div class="row">
+        <button id="exportVideoBtn">⬇ Export Waveform Video</button>
+        <span id="videoExportStatus" class="badge"></span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Project ZIP Export</h2>
+      <p class="empty-state" style="text-align:left; padding:0 0 10px;">
+        Packs project.json (mix/timeline/lyrics metadata) and every track's
+        original audio into one portable .rtzip file — re-importable from the
+        Projects tab.
+      </p>
+      <div class="row">
+        <button id="exportProjectZipBtn">⬇ Export Project (.rtzip)</button>
+        <span id="projectZipExportStatus" class="badge"></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- PROJECTS -->
+  <section class="view" id="view-projects">
+    <div class="panel">
+      <h2>Current Project</h2>
+      <div class="row wrap">
+        <input type="text" id="projectNameInput" value="Untitled Song">
+        <button id="saveProjectBtn" class="primary">💾 Save</button>
+        <button id="newProjectBtn">＋ New</button>
+      </div>
+      <div class="row wrap" style="margin-top:8px;">
+        <button id="importProjectZipBtn">📂 Import .rtzip</button>
+        <input type="file" id="importProjectZipInput" accept=".rtzip,.zip" style="display:none;">
+      </div>
+      <div id="autosaveStatus" class="badge" style="margin-top:8px;"></div>
+    </div>
+    <div class="panel">
+      <h2>Recent Projects</h2>
+      <div class="row wrap" style="margin-bottom:10px;">
+        <button id="showFavoritesBtn" class="ghost">★ Favorites only</button>
+        <button id="showAllProjectsBtn" class="ghost on">All</button>
+      </div>
+      <div id="projectsList" class="stack"></div>
+      <div id="projectsEmptyState" class="empty-state">No saved projects yet.</div>
+    </div>
+
+    <div class="panel" id="versionHistoryPanel" style="display:none;">
+      <h2>Version History — <span id="versionHistoryProjectName"></span></h2>
+      <div id="versionHistoryList" class="stack"></div>
+      <button id="closeVersionHistoryBtn" class="ghost" style="margin-top:8px;">Close</button>
+    </div>
+
+    <div class="panel">
+      <h2>Backup &amp; Restore</h2>
+      <p class="empty-state" style="text-align:left; padding:0 0 10px;">
+        Backs up every saved project (metadata + audio) into one ZIP file.
+        Restoring overwrites any project with a matching id.
+      </p>
+      <div class="row wrap">
+        <button id="backupAllBtn">⬇ Backup All Projects</button>
+        <button id="restoreAllBtn">📂 Restore from Backup</button>
+        <input type="file" id="restoreAllInput" accept=".zip" style="display:none;">
+        <span id="backupStatus" class="badge"></span>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>Keyboard Shortcuts</h2>
+      <div id="shortcutsList" class="stack mono" style="font-size:12px;"></div>
+    </div>
+  </section>
+
+  <!-- PLUGINS (Phase 11) -->
+  <section class="view" id="view-plugins">
+    <div class="panel">
+      <h2>Plugin Architecture <span class="sub">effects, instruments &amp; themes</span></h2>
+      <p class="empty-state" style="text-align:left; padding:0 0 10px;">
+        Enable or disable any plugin below. Effect plugins appear in the FX
+        Rack's "add effect" list, instrument plugins in the MIDI Studio's
+        instrument picker, and theme plugins in the theme toggle — same as
+        Reeltape's own built-in ones. Where a plugin says "sandboxed", its
+        code genuinely runs in an isolated AudioWorklet or Worker scope with
+        no access to this page's DOM or window.
+      </p>
+      <div id="pluginPanelRoot"></div>
+    </div>
+  </section>
+
+</div>
+
+<div id="singerModeOverlay" class="singer-mode-overlay" style="display:none;">
+  <button id="singerModeCloseBtn" class="icon-btn ghost singer-mode-close" title="Exit singer mode">✕</button>
+  <div id="singerModeWakeWarning" class="badge singer-mode-wake-warning" style="display:none;"></div>
+  <div class="singer-mode-stack">
+    <div id="singerModeCurrent" class="singer-mode-current"></div>
+    <div id="singerModeNext" class="singer-mode-next"></div>
+  </div>
+</div>
+
+<div class="transport-bar">
+  <div class="transport-inner">
+    <button id="recordBtn" class="icon-btn record" title="Record">●</button>
+    <button id="pauseBtn" class="icon-btn" disabled title="Pause">❚❚</button>
+    <button id="stopBtn" class="icon-btn" disabled title="Stop">■</button>
+    <button id="playBtn" class="icon-btn" title="Play mix">▶</button>
+    <button id="undoBtn" class="ghost" disabled title="Undo">↺</button>
+    <button id="redoBtn" class="ghost" disabled title="Redo">↻</button>
+    <span id="transportTimecode" class="mono" style="margin-left:auto; font-size:13px;">00:00</span>
+  </div>
+</div>
+
+<script type="module" src="./src/app.js"></script>
+</body>
+</html>
