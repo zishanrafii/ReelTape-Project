@@ -34,7 +34,10 @@ with screen wake-lock where supported), BPM/key/chord detection (real
 chroma-based analysis, see below), take manager, undo/redo, project
 save/open (IndexedDB) with autosave, WAV export (hand-written PCM
 encoder) and OGG/WEBM export (real MediaRecorder re-encode), keyboard
-shortcuts, dark/light themes, and full offline install as a PWA.
+shortcuts, dark/light themes, full offline install as a PWA, and a
+plugin architecture for effects/instruments/themes with two real
+sandboxing mechanisms (AudioWorklet + Web Worker — see §1's Phase 11
+entry above for exactly what is and isn't sandboxed).
 
 **Roadmap / honestly not implemented, and why:**
 - **MP3 / AAC / FLAC export** — the browser has no built-in encoder for
@@ -345,6 +348,43 @@ All real touch handling — Pointer/Touch Events, no gesture library:
   earlier phases; Phase 10 doesn't duplicate that, it's the audio-thread
   half of "background rendering" the export pipeline already had.
 
+### Phase 11 — Plugin Architecture (`src/plugins/`)
+
+- **Registry + lifecycle** (`plugins/pluginManager.js`) — a single
+  `pluginManager` singleton every plugin goes through: `register()` →
+  `activate()` → `deactivate()` → `unregister()`. Enable/disable state
+  persists to `localStorage` so a plugin you disable stays disabled after
+  a reload. Every transition fires a `change` event; `app.js` and the
+  Plugin Manager tab both subscribe to it rather than polling.
+- **Three plugin types, zero bespoke UI** (`plugins/adapters/*.js`) —
+  activating an effect/instrument/theme plugin adds it directly into the
+  same `EFFECT_REGISTRY` / `INSTRUMENT_PRESETS` / theme list the built-ins
+  live in (see Phase 3 and `ui/theme.js`). That's what lets a plugin show
+  up in the FX rack's "add effect" dropdown, the MIDI instrument picker,
+  and the theme toggle with no changes to any of that UI code.
+- **Real sandboxing, not a label** (`plugins/sandbox/*.js`) — effect
+  plugins that need genuine per-sample DSP supply an `AudioWorkletProcessor`,
+  loaded into the same isolated `AudioWorkletGlobalScope` Phase 3's own
+  Noise Gate/Bitcrusher worklets use (no `window`/DOM access, browser-
+  enforced). Instrument plugins that only need to *compute* something
+  (e.g. a custom waveform's harmonic data) can do that inside a real Web
+  Worker instead. Honesty note carried through in the code comments: the
+  Worker sandbox covers computing patch data, not building the live
+  AudioNode graph — Web Audio requires that on the context's own thread,
+  same constraint every built-in instrument already has.
+- **Loading custom plugins at runtime** (Plugin Manager tab) — two
+  distinct paths, kept visually distinct in the UI rather than blurred
+  together: pasting raw `AudioWorkletProcessor` source (genuinely
+  sandboxed, loaded via a `Blob` URL) versus importing a module from a URL
+  via a real dynamic `import()` (**not** sandboxed — full page privileges,
+  same trust level as adding any other `<script>`).
+- **Three bundled example plugins** proving the pipeline end-to-end with
+  real audio, not stubs: a Ring Modulator effect (sandboxed AudioWorklet
+  DSP), a Glass Bell instrument (inharmonic partial data computed in a
+  sandboxed Worker, then synthesized with real oscillators), and a Sunset
+  theme (declarative CSS variables — no plugin code executes for a theme
+  at all, so there's no sandbox question for that type).
+
 ---
 
 ## 2. Project structure
@@ -375,7 +415,11 @@ All real touch handling — Pointer/Touch Events, no gesture library:
 │   │                           #   floating Mixer/Piano panels, orientation
 │   ├── workers/                # Phase 10: waveform Web Worker + OffscreenCanvas,
 │   │                           #   cached peak computation
+│   ├── plugins/                # Phase 11: effect/instrument/theme plugin
+│   │                           #   registry, AudioWorklet + Worker sandboxes,
+│   │                           #   bundled example plugins
 │   ├── ui/                    # waveform, VU meter, timeline, shortcuts, theme, undo
+│   │                           #   (+ ui/pluginPanel.js: Plugin Manager tab)
 │   └── utils/                 # ids, time formatting, shared DSP helpers
 ├── data/
 │   └── app-info.json

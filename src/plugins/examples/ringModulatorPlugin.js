@@ -21,7 +21,7 @@ export const ringModulatorPlugin = {
     processorName: 'ring-modulator-plugin-processor'
   },
   paramSchema: [
-    { name: 'carrierFreq', label: 'Carrier Freq', min: 1, max: 8000, step: 1, unit: 'Hz', default: 440 },
+    { name: 'carrierFreq', label: 'Carrier Freq', min: 1, max: 2000, step: 1, unit: 'Hz', default: 440 },
     { name: 'mix', label: 'Mix', min: 0, max: 1, step: 0.01, unit: '', default: 1 }
   ],
   presets: {

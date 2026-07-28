@@ -8,7 +8,6 @@
 @media (min-width: 900px) {
   .app-shell { padding: 0 8px; }
   .grid-3 { grid-template-columns: repeat(3, 1fr); }
-  body { padding-bottom: 96px; }
 }
 
 @media (max-width: 480px) {

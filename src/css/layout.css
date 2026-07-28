@@ -5,7 +5,7 @@ body {
   color: var(--cream);
   font-family: var(--font-body);
   min-height: 100vh;
-  padding: 16px 12px 90px;
+  padding: 16px 12px calc(100px + env(safe-area-inset-bottom));
   -webkit-font-smoothing: antialiased;
   transition: background var(--transition-med), color var(--transition-med);
 }

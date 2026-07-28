@@ -120,14 +120,30 @@ function makePluckVoice(ctx, dest, note, velocity, { damping = 0.5, brightness =
   src.loop = true;
 
   // Feedback delay-line comb filter approximating a plucked string's decay —
-  // a real (simplified) Karplus-Strong loop built from native nodes.
+  // a real (simplified) Karplus-Strong loop built from native nodes. A
+  // feedback cycle through a DelayNode needs its delay to stay comfortably
+  // above one render quantum (~128 samples) or the loop becomes numerically
+  // unstable — audibly a harsh glitch on the note that triggers it, and it
+  // can leave the loop circulating invalid energy that mutes notes played
+  // afterward. High notes need a short delay (delay = 1/freq), so above
+  // roughly B5 that floor gets hit — the note's pitch shifts very slightly
+  // flat rather than glitching, the same trade-off basic Karplus-Strong
+  // implementations make for very high pitches.
+  const minSafeDelay = 48 / sr;
   const delay = ctx.createDelay(1);
-  delay.delayTime.value = 1 / freq;
+  delay.delayTime.value = Math.max(1 / freq, minSafeDelay);
   const feedback = ctx.createGain();
-  feedback.gain.value = 0.94 - damping * 0.15;
+  feedback.gain.value = 0.9 - damping * 0.15; // kept comfortably under 1 for guaranteed decay
   const damp = ctx.createBiquadFilter();
   damp.type = 'lowpass';
   damp.frequency.value = 800 + brightness * 4000;
+
+  // Hard safety limiter: clamps whatever reaches it to [-1, 1] no matter
+  // what the loop above does. This is what actually protects later notes —
+  // even if the comb loop above ever overshoots, it can't push an extreme
+  // or invalid value into the shared master bus and mute everything after it.
+  const limiter = ctx.createWaveShaper();
+  limiter.curve = new Float32Array([-1, 0, 1]);
 
   const outGain = ctx.createGain();
   outGain.gain.value = 0.0001;
@@ -136,7 +152,8 @@ function makePluckVoice(ctx, dest, note, velocity, { damping = 0.5, brightness =
   delay.connect(damp);
   damp.connect(feedback);
   feedback.connect(delay);
-  damp.connect(outGain);
+  damp.connect(limiter);
+  limiter.connect(outGain);
   outGain.connect(dest);
 
   src.start(t0);
@@ -154,7 +171,7 @@ function makePluckVoice(ctx, dest, note, velocity, { damping = 0.5, brightness =
     outGain.gain.cancelScheduledValues(t);
     outGain.gain.setValueAtTime(Math.max(outGain.gain.value, 0.0001), t);
     outGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
-    setTimeout(() => { try { src.disconnect(); delay.disconnect(); feedback.disconnect(); damp.disconnect(); outGain.disconnect(); } catch (e) {} }, ((t - ctx.currentTime) + 400) * 1000);
+    setTimeout(() => { try { src.disconnect(); delay.disconnect(); feedback.disconnect(); damp.disconnect(); limiter.disconnect(); outGain.disconnect(); } catch (e) {} }, ((t - ctx.currentTime) + 400) * 1000);
   }
   return new Voice({
     stopNow: () => stopAt(ctx.currentTime),
