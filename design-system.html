@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Reeltape — Design System gallery (dev only)</title>
+<!-- Developer reference page: every primitive in every state, using the real CSS/JS.
+     Served by `npm run dev` at /design-system.html. Not part of the production build
+     (vite.config.js only builds index.html) and not linked from the app. -->
+<link rel="stylesheet" href="./src/css/variables.css">
+<link rel="stylesheet" href="./src/css/tokens.css">
+<link rel="stylesheet" href="./src/css/base.css">
+<link rel="stylesheet" href="./src/css/layout.css">
+<link rel="stylesheet" href="./src/css/primitives.css">
+<link rel="stylesheet" href="./src/css/components.css">
+<link rel="stylesheet" href="./src/css/responsive.css">
+<style>
+  /* gallery-only layout helpers (kept out of the shipped stylesheets) */
+  .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--space-8); }
+  .swatch { border: 1px solid var(--border-control); border-radius: var(--radius-md); overflow: hidden; font: var(--text-meta-weight) var(--text-meta-size)/1.4 var(--font-mono); }
+  .swatch i { display: block; height: 36px; }
+  .swatch span { display: block; padding: var(--space-4) var(--space-6); background: var(--surface-panel); color: var(--text-secondary); }
+  .demo-row { display: flex; flex-wrap: wrap; gap: var(--space-8); align-items: center; margin-bottom: var(--space-12); }
+  .demo-track { display: flex; align-items: center; gap: var(--space-8); padding: var(--space-8) var(--space-12); margin-bottom: var(--space-4); border-radius: var(--radius-md); background: var(--surface-control); }
+  .scale { display: flex; flex-direction: column; gap: var(--space-6); }
+  .bar { height: 10px; background: var(--accent); border-radius: var(--radius-sm); }
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to gallery</a>
+<div class="app-shell">
+  <header class="app-header">
+    <div class="brand"><div class="eyebrow">Design System 2.0</div><h1 class="display-font">Component gallery</h1></div>
+    <div class="header-actions"><button id="themeBtn" class="ghost square-icon" aria-label="Switch theme" data-tooltip="Switch theme">◐</button></div>
+  </header>
+  <main id="main" tabindex="-1">
+
+  <section class="panel"><h2>Colour roles</h2>
+    <div class="swatches" id="swatches"></div>
+  </section>
+
+  <section class="panel"><h2>Typography</h2>
+    <div class="stack">
+      <div class="t-display">Display — Reeltape</div><div class="t-title">Title — Song workspace</div><div class="t-section">Section — Input</div>
+      <div class="t-panel">Panel title</div><div class="t-body">Body — the quick brown fox records a take.</div><div class="t-compact">Compact — secondary information</div>
+      <div class="t-caption">Caption — helper text</div><div class="t-meta">Meta label</div><div class="t-value">−6.0 dB · 120 BPM · 01:23.456</div><div class="t-timecode">00:43.217</div>
+    </div>
+  </section>
+
+  <section class="panel"><h2>Spacing · radius · elevation</h2>
+    <div class="scale" id="spaceScale"></div>
+    <div class="demo-row" style="margin-top:var(--space-16)">
+      <div class="panel flat" style="margin:0;border-radius:var(--radius-sm)">sm</div><div class="panel flat" style="margin:0;border-radius:var(--radius-md)">md</div>
+      <div class="panel flat" style="margin:0;border-radius:var(--radius-lg)">lg</div><div class="panel flat" style="margin:0;border-radius:var(--radius-pill)">pill</div>
+      <div class="panel flat" style="margin:0;box-shadow:var(--shadow-subtle)">subtle</div><div class="panel flat" style="margin:0;box-shadow:var(--shadow-low)">low</div>
+      <div class="panel flat" style="margin:0;box-shadow:var(--shadow-medium)">medium</div><div class="panel flat" style="margin:0;box-shadow:var(--shadow-high)">high</div>
+    </div>
+  </section>
+
+  <section class="panel"><h2>Buttons</h2>
+    <div class="demo-row"><button class="primary">Primary</button><button>Secondary</button><button class="ghost">Ghost</button><button class="danger">Destructive</button><button class="success">Success</button><button class="primary" disabled>Disabled</button><button id="loadingBtn" aria-busy="true" disabled>Loading</button></div>
+    <div class="demo-row"><button class="sm">Small</button><button>Medium</button><button class="lg">Large</button><button class="on" aria-pressed="true">Toggled on</button>
+      <button class="icon-btn" aria-label="Play" data-tooltip="Play" data-shortcut="Space">▶</button><button class="icon-btn record" aria-label="Record" data-tooltip="Record" data-shortcut="R">●</button>
+      <button class="ghost square-icon" aria-label="Undo" data-tooltip="Undo" data-shortcut="Mod+Z">↺</button><button class="ghost square-icon" aria-label="Redo" disabled>↻</button></div>
+    <div class="demo-row"><div class="segmented" role="group" aria-label="Snap"><button aria-pressed="true">1/4</button><button aria-pressed="false">1/8</button><button aria-pressed="false">1/16</button></div>
+      <kbd>Space</kbd> <span class="shortcut"><kbd>Ctrl</kbd><kbd>K</kbd></span></div>
+  </section>
+
+  <section class="panel"><h2>Inputs &amp; controls</h2>
+    <div class="grid-2">
+      <div class="field"><label for="g1">Project name</label><input id="g1" type="text" value="Midnight demo"></div>
+      <div class="field"><label for="g2">BPM</label><input id="g2" type="number" value="120"></div>
+      <div class="field"><label for="g3">Search</label><input id="g3" type="search" placeholder="Search effects…"></div>
+      <div class="field"><label for="g4">Count-in</label><select id="g4"><option>4 beats</option><option>2 beats</option></select></div>
+      <div class="field field-error"><label for="g5">Sample rate</label><input id="g5" type="text" value="12" aria-invalid="true" aria-describedby="g5e"><span id="g5e" class="field-error-text">Choose 44100 or 48000 Hz.</span></div>
+      <div class="field"><label for="g6">Disabled</label><input id="g6" type="text" value="Not editable" disabled></div>
+      <div class="field" style="grid-column:1/-1"><label for="g7">Notes</label><textarea id="g7">Verse 1 — tape saturation, soft compressor.</textarea></div>
+    </div>
+    <div class="slider-row" style="margin-top:var(--space-12)"><div class="slider-label"><label for="g8">Input gain</label><span>100%</span></div><input id="g8" type="range" min="0" max="100" value="60"></div>
+    <div class="demo-row" style="margin-top:var(--space-12)">
+      <label><input type="checkbox" checked> Loop</label><label><input type="radio" name="r" checked> Draw</label><label><input type="radio" name="r"> Select</label>
+      <label class="switch"><input type="checkbox" role="switch" checked><span class="switch-track"></span>Metronome</label>
+    </div>
+  </section>
+
+  <section class="panel"><h2>Track visual language</h2>
+    <div class="demo-track track-audio"><span class="track-name">Lead vocal</span><span class="badge-mini">audio</span></div>
+    <div class="demo-track track-midi"><span class="track-name">Piano</span><span class="badge-mini">midi</span></div>
+    <div class="demo-track track-drum is-selected"><span class="track-name">Drums</span><span class="badge-mini">selected</span></div>
+    <div class="demo-track track-audio is-muted"><span class="track-name">Guitar</span><span class="badge-mini">muted</span></div>
+    <div class="demo-track track-audio is-solo"><span class="track-name">Bass</span><span class="badge-mini">solo</span></div>
+    <div class="demo-track track-audio is-armed"><span class="track-name">Backing vocal</span><span class="badge-mini">armed</span></div>
+    <div class="demo-track track-audio is-monitoring"><span class="track-name">Input</span><span class="badge-mini">monitoring</span></div>
+    <div class="demo-row" id="trackPalette"></div>
+  </section>
+
+  <section class="panel"><h2>Feedback</h2>
+    <div class="demo-row"><button id="tInfo">Info toast</button><button id="tSuccess">Success toast</button><button id="tWarn">Warning toast</button><button id="tError">Error toast</button><button id="dlg">Confirm dialog</button><button id="dlgP">Prompt dialog</button><button id="menuBtn" aria-haspopup="menu" aria-expanded="false" aria-label="Demo actions menu">⋯ Menu</button><button id="dlgD">Destructive dialog</button></div>
+    <div class="stack">
+      <div class="alert info"><span aria-hidden="true">ℹ</span><div><div class="alert-title">Saved</div>Autosave kept your project 12 seconds ago.</div></div>
+      <div class="alert warning"><span aria-hidden="true">⚠</span><div><div class="alert-title">1 track could not be restored</div>"Bass" has no audio data. The rest of the project loaded.</div></div>
+      <div class="alert error"><span aria-hidden="true">✕</span><div><div class="alert-title">Export couldn't complete</div>Your project is safe. Try again or change the export settings.</div></div>
+    </div>
+  </section>
+
+  <section class="panel"><h2>Empty · loading · error · success</h2>
+    <div class="grid-2" id="states"></div>
+  </section>
+
+  <section class="panel"><h2>Command palette primitives</h2>
+    <div role="listbox" aria-label="Commands (visual primitive only)">
+      <div class="command-group-label">Transport</div>
+      <div class="command-row" role="option" aria-selected="true"><span class="command-label">Record</span><span class="shortcut"><kbd>R</kbd></span></div>
+      <div class="command-row" role="option" aria-selected="false"><span class="command-label">Toggle metronome</span><span class="command-hint">Tempo</span></div>
+      <div class="command-group-label">Project</div>
+      <div class="command-row" role="option" aria-selected="false"><span class="command-label">Save</span><span class="shortcut"><kbd>Ctrl</kbd><kbd>S</kbd></span></div>
+    </div>
+  </section>
+
+  </main>
+</div>
+<script type="module">
+  import { initTheme, toggleTheme } from './src/ui/theme.js';
+  import { initTooltips } from './src/ui/ds/tooltip.js';
+  import { showToast } from './src/ui/ds/toast.js';
+  import { confirmDialog, promptDialog } from './src/ui/ds/dialog.js';
+  import { openMenu } from './src/ui/ds/menu.js';
+  import { emptyState, loadingState, errorState, successState } from './src/ui/ds/state.js';
+  initTheme(); initTooltips();
+  document.getElementById('themeBtn').addEventListener('click', toggleTheme);
+  const cs = () => getComputedStyle(document.documentElement);
+  function swatches() {
+    const names = ['--surface-app','--surface-workspace','--surface-panel','--surface-elevated','--surface-control','--surface-hover','--surface-active','--surface-selected','--border','--border-control','--text','--text-secondary','--text-muted','--text-disabled','--accent','--accent-hover','--success','--warning','--danger','--info','--focus-ring-color','--rec','--monitor','--color-audio','--color-midi','--color-drum','--color-automation'];
+    const box = document.getElementById('swatches'); box.textContent = '';
+    names.forEach((n) => { const d = document.createElement('div'); d.className = 'swatch'; const i = document.createElement('i'); i.style.background = `var(${n})`; const s = document.createElement('span'); s.textContent = n.slice(2); d.append(i, s); box.appendChild(d); });
+  }
+  swatches();
+  const sc = document.getElementById('spaceScale');
+  [2,4,6,8,12,16,20,24,32,40,48,64].forEach((n) => { const r = document.createElement('div'); r.className = 'row'; const l = document.createElement('span'); l.className = 't-value'; l.style.width = '64px'; l.textContent = `space-${n}`; const b = document.createElement('div'); b.className = 'bar'; b.style.width = `var(--space-${n})`; r.append(l, b); sc.appendChild(r); });
+  const tp = document.getElementById('trackPalette');
+  for (let i = 1; i <= 8; i++) { const b = document.createElement('span'); b.className = 'badge-mini'; b.style.borderColor = `var(--track-${i})`; b.style.color = `var(--track-${i})`; b.textContent = `track-${i}`; tp.appendChild(b); }
+  const st = document.getElementById('states');
+  st.append(
+    emptyState({ title: 'No projects yet', text: 'Create your first song and start recording.', actions: [{ label: '+ New song', primary: true, onClick() {} }] }),
+    loadingState({ title: 'Exporting WAV…', text: 'Encoding your mix.', progress: 0.42 }),
+    errorState({ title: "Export couldn't complete", text: 'Your project is safe. Try again or change the export settings.', actions: [{ label: 'Try again', primary: true, onClick() {} }, { label: 'Export settings', onClick() {} }] }),
+    successState({ title: 'Export complete', text: 'my-song.wav is ready.' })
+  );
+  const t = (id, type, msg) => document.getElementById(id).addEventListener('click', () => showToast(msg, { type }));
+  t('tInfo', 'info', 'Playing from the start.'); t('tSuccess', 'success', 'Project saved.');
+  t('tWarn', 'warning', '1 track could not be restored.'); t('tError', 'error', 'The microphone was blocked. Playback, MIDI and your projects still work.');
+  document.getElementById('dlg').addEventListener('click', async () => showToast((await confirmDialog({ title: 'Replace project?', message: 'Your current work will be replaced.', confirmLabel: 'Replace' })) ? 'Confirmed' : 'Cancelled', { type: 'info' }));
+  document.getElementById('dlgD').addEventListener('click', async () => showToast((await confirmDialog({ title: 'Delete "<img src=x onerror=alert(1)>"?', message: 'This cannot be undone.', confirmLabel: 'Delete', destructive: true })) ? 'Deleted' : 'Kept', { type: 'warning' }));
+  document.getElementById('dlgP').addEventListener('click', async () => { const v = await promptDialog({ title: 'Rename project', label: 'Project name', value: 'Midnight demo', confirmLabel: 'Rename', validate: (x) => (x.trim() ? { ok: true, value: x.trim(), error: null } : { ok: false, value: '', error: 'Enter a name for your project.' }) }); showToast(v === null ? 'Cancelled' : `Renamed to ${v}`, { type: 'info' }); });
+  document.getElementById('menuBtn').addEventListener('click', (e) => openMenu(e.currentTarget, [{ label: 'Open' }, { label: 'Rename…' }, { label: 'Duplicate' }, { label: 'Delete…', danger: true }]));
+  window.addEventListener('reeltape:themechange', swatches);
+</script>
+</body>
+</html>

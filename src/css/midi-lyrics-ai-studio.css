@@ -1,0 +1,249 @@
+/* ======================================================================
+   Phase 5 — MIDI, Drum Machine, Lyrics and AI Studio presentation layer.
+   Presentation-only: MIDI scheduling, piano-roll editing, drum sequencing,
+   lyrics timing/chords and AI tool execution remain in their existing modules.
+   ====================================================================== */
+
+.midi-studio-view,
+.lyrics-studio-view,
+.ai-studio-view {
+  display: grid;
+  gap: clamp(var(--space-12), 1.4vw, var(--space-20));
+  min-width: 0;
+}
+.midi-studio-view > .panel,
+.lyrics-studio-view > .panel,
+.ai-studio-view > .panel {
+  min-width: 0;
+  overflow: hidden;
+  border-color: color-mix(in srgb, var(--accent) 18%, var(--border));
+  background: linear-gradient(145deg, color-mix(in srgb, var(--surface-elevated) 94%, transparent), var(--surface-panel));
+}
+.midi-main-panel,
+.ai-studio-panel { padding: clamp(var(--space-12), 1.5vw, var(--space-24)); }
+.midi-main-panel > h2,
+.lyrics-studio-view h2,
+.ai-studio-panel > h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-8);
+}
+.midi-main-panel > .row {
+  align-items: center;
+  padding: var(--space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface-inset) 62%, transparent);
+}
+.midi-main-panel > .row select { min-width: 104px; }
+.midi-section-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin-top: var(--space-24) !important;
+  padding-bottom: var(--space-8);
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+}
+.midi-section-title::before {
+  content: "";
+  width: 3px;
+  height: 18px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(180deg, var(--accent), var(--accent-secondary, var(--accent)));
+}
+.piano-roll-surface {
+  max-width: 100%;
+  border-color: var(--border-accent) !important;
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  box-shadow: inset 0 0 28px color-mix(in srgb, var(--accent) 4%, transparent);
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+}
+#pianoRollCanvas,
+#pianoRollVelocity { display: block; }
+.piano-keyboard-surface {
+  min-width: 540px;
+  overflow: hidden;
+  border: 1px solid var(--border-accent);
+  border-radius: var(--radius-md);
+  background: linear-gradient(180deg, var(--surface-elevated), var(--surface-inset));
+}
+.drum-section-title { margin-top: var(--space-32) !important; }
+.drum-grid-surface {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: var(--space-8) var(--space-4) var(--space-12);
+  border: 1px solid var(--border-accent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface-inset) 78%, transparent);
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+}
+#drumGrid .badge { align-self: center; color: var(--text-secondary); font-weight: 700; }
+.drum-step { min-width: 32px; min-height: 32px; border-radius: var(--radius-sm); }
+.drum-step.on { box-shadow: inset 0 0 0 1px color-mix(in srgb, white 12%, transparent), 0 0 10px color-mix(in srgb, var(--color-drum) 26%, transparent); }
+.drum-step.playing { outline: var(--focus-ring-width) solid var(--focus-ring-color); outline-offset: 1px; }
+
+.lyrics-edit-panel,
+.lyrics-display-panel { padding: clamp(var(--space-12), 1.5vw, var(--space-24)); }
+.lyrics-edit-panel textarea,
+#lyricsInput {
+  min-height: 220px;
+  line-height: 1.7;
+  border-color: var(--border-control) !important;
+  border-radius: var(--radius-md) !important;
+  background: var(--surface-inset) !important;
+}
+.lyrics-edit-panel .grid-2 { gap: var(--space-12); }
+.lyrics-edit-panel .row,
+.lyrics-display-panel > .row {
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface-inset) 58%, transparent);
+}
+#lyricsBox {
+  min-height: 300px;
+  border: 1px solid var(--border-accent);
+  border-radius: var(--radius-md);
+  background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 65%), var(--surface-inset);
+  box-shadow: inset 0 0 32px color-mix(in srgb, black 10%, transparent);
+}
+#lyricsText { max-width: 960px; margin-inline: auto; line-height: 1.9; }
+#chordStrip { border-color: var(--border-accent); border-radius: var(--radius-md); }
+.lyrics-display-panel .slider-row {
+  min-width: 0;
+  padding: var(--space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface-inset) 52%, transparent);
+}
+.lyrics-display-panel .slider-label span:last-child { color: var(--accent-text); font-family: var(--font-mono); }
+#chordEditorPanel { border-color: var(--border-accent); background: var(--surface-inset); }
+
+.ai-studio-panel > p { max-width: 100ch; line-height: 1.65; }
+#aiStudioContainer > .row {
+  padding: var(--space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface-inset) 64%, transparent);
+}
+#aiStudioContainer .ai-category {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin: var(--space-24) 0 var(--space-12);
+  padding-bottom: var(--space-8);
+  border-bottom: 1px solid var(--border);
+}
+#aiStudioContainer .ai-category::before {
+  content: "";
+  width: 3px;
+  height: 18px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(180deg, var(--accent), var(--accent-secondary, var(--accent)));
+}
+#aiStudioContainer .ai-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: var(--space-12);
+}
+#aiStudioContainer .ai-card {
+  position: relative;
+  min-width: 0;
+  padding: var(--space-16);
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border));
+  border-radius: var(--radius-lg);
+  background: linear-gradient(145deg, var(--surface-elevated), var(--surface-panel));
+  box-shadow: var(--shadow-low);
+}
+#aiStudioContainer .ai-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-secondary, var(--accent)));
+  opacity: .72;
+}
+#aiStudioContainer .ai-card .sub { line-height: 1.55; }
+#aiStudioContainer .ai-card .badge-ready { border-color: color-mix(in srgb, var(--success) 42%, var(--border)); }
+#aiStudioContainer .ai-card .badge-placeholder { border-color: color-mix(in srgb, var(--warning) 42%, var(--border)); }
+#aiStudioContainer .ai-run-btn { min-height: var(--touch-target); margin-top: auto; }
+#aiStudioContainer .ai-result-slot { min-width: 0; overflow-wrap: anywhere; }
+
+@media (min-width: 1200px) {
+  .midi-studio-view { grid-template-columns: minmax(0, 1fr); }
+  .lyrics-studio-view { grid-template-columns: minmax(0, 1fr); }
+  .lyrics-display-panel { max-width: none; }
+  #aiStudioContainer .ai-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .midi-main-panel > .row { align-items: stretch; }
+  .midi-main-panel > .row > label { flex: 1 1 150px; }
+  .piano-roll-surface { max-width: calc(100vw - 64px); }
+  .lyrics-edit-panel .grid-2,
+  .lyrics-display-panel .grid-2 { grid-template-columns: minmax(0, 1fr); }
+  .lyrics-display-panel > .row { align-items: stretch; }
+  #aiStudioContainer .ai-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
+}
+@media (max-width: 480px) {
+  .midi-main-panel, .lyrics-edit-panel, .lyrics-display-panel, .ai-studio-panel { padding: var(--space-12); }
+  .midi-main-panel > .row { gap: var(--space-6); }
+  .midi-main-panel > .row button { min-height: var(--touch-target); }
+  .drum-step { min-width: var(--touch-target); min-height: var(--touch-target); }
+  #lyricsBox { min-height: 240px; }
+  #aiStudioContainer .ai-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #aiStudioContainer .ai-card,
+  .drum-step { transition: none; }
+}
+
+/* Phase 5 — AI Music Intelligence local composition and recommendation tools. */
+#aiStudioContainer .ai-composition-lab {
+  margin: var(--space-16) 0 var(--space-24);
+  padding: var(--space-16);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--surface-elevated) 88%, var(--accent) 12%);
+}
+#aiStudioContainer .ai-composition-controls,
+#aiStudioContainer .ai-command-row {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+#aiStudioContainer .ai-composition-controls label,
+#aiStudioContainer .ai-command-row label {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 90px;
+  flex: 1 1 110px;
+}
+#aiStudioContainer .ai-composition-controls input,
+#aiStudioContainer .ai-composition-controls select,
+#aiStudioContainer .ai-command-row input {
+  width: 100%;
+  min-height: var(--touch-target);
+}
+#aiStudioContainer .ai-composition-controls button,
+#aiStudioContainer .ai-command-row button,
+#aiStudioContainer #aiCompositionResult button {
+  min-height: var(--touch-target);
+}
+#aiStudioContainer .ai-command-row { margin-top: var(--space-12); }
+#aiStudioContainer .ai-command-row input { flex: 2 1 240px; }
+#aiStudioContainer .ai-mix-suggestion {
+  margin-top: var(--space-8);
+  padding: var(--space-8);
+  border-left: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--surface-inset) 70%, transparent);
+}
+#aiStudioContainer .ai-result { min-width: 0; }

@@ -116,6 +116,61 @@ export function createNoiseGate(ctx) {
   return effect;
 }
 
+
+// Downward expander: attenuates signals below threshold with a controllable
+// expansion ratio. AudioWorklet keeps the detector sample-accurate.
+export function createExpander(ctx) {
+  const node = new AudioWorkletNode(ctx, 'expander-processor');
+  const effect = makeEffectShell(ctx, {
+    id: makeId('fx'), type: 'expander', name: 'Expander', wetInput: node, wetOutput: node,
+    params: { thresholdDb: -42, ratio: 2, attack: 8, release: 180, rangeDb: 36 }
+  });
+  effect._defineParam('thresholdDb', (v) => { node.parameters.get('thresholdDb').value = v; });
+  effect._defineParam('ratio', (v) => { node.parameters.get('ratio').value = v; });
+  effect._defineParam('attack', (v) => { node.parameters.get('attack').value = v / 1000; });
+  effect._defineParam('release', (v) => { node.parameters.get('release').value = v / 1000; });
+  effect._defineParam('rangeDb', (v) => { node.parameters.get('rangeDb').value = v; });
+  effect.presets = {
+    gentle: { thresholdDb: -48, ratio: 1.5, attack: 12, release: 220, rangeDb: 18 },
+    vocalCleanup: { thresholdDb: -40, ratio: 2.5, attack: 5, release: 140, rangeDb: 30 },
+    tightDrums: { thresholdDb: -34, ratio: 4, attack: 2, release: 90, rangeDb: 36 }
+  };
+  return effect;
+}
+
+// External-key compressor. Mixer connects the selected source track to input 1
+// through setSidechainSource(); the main signal remains on input 0.
+export function createSidechainCompressor(ctx) {
+  const node = new AudioWorkletNode(ctx, 'sidechain-compressor-processor', {
+    numberOfInputs: 2, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2,
+    channelCountMode: 'max'
+  });
+  const effect = makeEffectShell(ctx, {
+    id: makeId('fx'), type: 'sidechainCompressor', name: 'Sidechain Compressor', wetInput: node, wetOutput: node,
+    params: { thresholdDb: -24, ratio: 6, attack: 3, release: 180, makeupDb: 0 }
+  });
+  effect.sidechainInput = node;
+  let connectedSidechainSource = null;
+  effect.setSidechainSource = (source) => {
+    if (connectedSidechainSource) {
+      try { connectedSidechainSource.disconnect(node, 0, 1); } catch (_) { /* source may already be disconnected */ }
+    }
+    connectedSidechainSource = source || null;
+    if (connectedSidechainSource) connectedSidechainSource.connect(node, 0, 1);
+  };
+  effect._defineParam('thresholdDb', (v) => { node.parameters.get('thresholdDb').value = v; });
+  effect._defineParam('ratio', (v) => { node.parameters.get('ratio').value = v; });
+  effect._defineParam('attack', (v) => { node.parameters.get('attack').value = v / 1000; });
+  effect._defineParam('release', (v) => { node.parameters.get('release').value = v / 1000; });
+  effect._defineParam('makeupDb', (v) => { node.parameters.get('makeupDb').value = v; });
+  effect.presets = {
+    pump: { thresholdDb: -28, ratio: 8, attack: 1, release: 220, makeupDb: 0 },
+    gentleDuck: { thresholdDb: -30, ratio: 3, attack: 8, release: 320, makeupDb: 0 },
+    bassDuck: { thresholdDb: -24, ratio: 10, attack: 2, release: 120, makeupDb: 0 }
+  };
+  return effect;
+}
+
 // De-esser: splits into a sibilance band (high shelf region) and the rest;
 // the sibilance band gets its own fast compressor (self-triggered — no
 // external sidechain input exists in Web Audio, but a single-band

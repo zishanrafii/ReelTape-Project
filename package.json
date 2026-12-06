@@ -1,12 +1,16 @@
 {
   "name": "reeltape",
-  "version": "2.0.0",
-  "description": "Reeltape — a modular, installable browser recording studio (PWA)",
+  "version": "2.8.0",
+  "description": "Reeltape \u2014 a modular, installable browser recording studio (PWA)",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview --port 4173"
+    "preview": "vite preview --port 4173",
+    "test": "node --import ./tests/helpers/register.mjs --test \"tests/**/*.test.js\"",
+    "ai-proxy": "node server/ai-proxy.js",
+    "dev:full": "node server/ai-proxy.js & vite",
+    "check:syntax": "node scripts/check-syntax.mjs"
   },
   "devDependencies": {
     "vite": "^5.4.0"

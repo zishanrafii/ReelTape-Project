@@ -6,3 +6,5 @@ export { MidiRecorder, MidiClipPlayer, bounceClipToBuffer } from './midiEngine.j
 export { MidiInputManager, isSupported as isWebMidiSupported } from './midiInput.js';
 export { PianoKeyboardUI } from './keyboardUI.js';
 export { PianoRollEditor } from './pianoRoll.js';
+
+export { importStandardMidiFile, exportStandardMidiFile } from './standardMidiFile.js';

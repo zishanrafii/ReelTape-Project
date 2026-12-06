@@ -51,10 +51,22 @@ export async function loadWorkletModule(ctx, { url, code, processorName }) {
 // sandboxed AudioWorkletNode, so plugin effects drop into the exact same
 // insert chain (buildEffectChain in effects/index.js) as built-in ones —
 // no bespoke handling needed anywhere else in the app.
-export async function createSandboxedWorkletEffect(ctx, manifest) {
+export async function createSandboxedWorkletEffect(ctx, manifest, onRuntimeError = () => {}) {
   const { worklet, id, name, paramSchema = [] } = manifest;
   await loadWorkletModule(ctx, worklet);
   const node = new AudioWorkletNode(ctx, worklet.processorName, worklet.options || {});
+  let runtimeFailed = false;
+  node.addEventListener?.('processorerror', () => {
+    if (runtimeFailed) return;
+    runtimeFailed = true;
+    bypassed = true;
+    try {
+      dryGain.gain.setTargetAtTime(1, ctx.currentTime, 0.012);
+      wetGain.gain.setTargetAtTime(0, ctx.currentTime, 0.012);
+    } catch { /* retain best-effort dry fallback */ }
+    const error = new Error(`AudioWorklet processor for plugin \"${id}\" failed; its output may be silent`);
+    try { onRuntimeError(error); } catch { /* runtime reporting must not break audio cleanup */ }
+  });
 
   const input = ctx.createGain();
   const dryGain = ctx.createGain();
@@ -75,6 +87,7 @@ export async function createSandboxedWorkletEffect(ctx, manifest) {
     id, type: id, name: name || id,
     input, output,
     get bypassed() { return bypassed; },
+    get runtimeFailed() { return runtimeFailed; },
     setBypass(flag) {
       bypassed = !!flag;
       const now = ctx.currentTime;
@@ -83,9 +96,12 @@ export async function createSandboxedWorkletEffect(ctx, manifest) {
     },
     getParams() { return { ...state }; },
     setParam(paramName, value) {
-      state[paramName] = value;
+      const schema = paramSchema.find((parameter) => parameter.name === paramName);
+      if (!schema || typeof value !== 'number' || !Number.isFinite(value)) return;
+      const safeValue = Math.max(schema.min ?? -Infinity, Math.min(schema.max ?? Infinity, value));
+      state[paramName] = safeValue;
       const audioParam = node.parameters.get(paramName);
-      if (audioParam) audioParam.setTargetAtTime(value, ctx.currentTime, 0.01);
+      if (audioParam) audioParam.setTargetAtTime(safeValue, ctx.currentTime, 0.01);
     },
     setParams(obj) { Object.entries(obj).forEach(([k, v]) => effect.setParam(k, v)); },
     presets: manifest.presets || {},

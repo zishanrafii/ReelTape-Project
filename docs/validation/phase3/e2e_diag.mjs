@@ -1,0 +1,15 @@
+import { chromium } from '/opt/npm-tools/node_modules/playwright/index.mjs';
+import { spawn } from 'node:child_process';
+const ROOT = '/home/claude/work/ReelTape Project', PORT = 5316;
+const srv = spawn('node', ['/home/claude/work/audit/devserver.mjs', ROOT, String(PORT)], { stdio: 'ignore' });
+await new Promise(r => setTimeout(r, 1000));
+const b = await chromium.launch({ args: ['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream'] });
+const c = await b.newContext({ viewport: { width: 1280, height: 900 } }); const p = await c.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
+await p.addInitScript(() => { window.__gum = 0; const md = navigator.mediaDevices; const o = md.getUserMedia.bind(md); md.getUserMedia = (...a) => { window.__gum++; return o(...a); }; });
+await p.goto(`http://localhost:${PORT}/`); await p.waitForTimeout(600);
+const matches = await p.getByRole('button', { name: /midi/i }).evaluateAll(els => els.map(e => (e.id || e.dataset.tab || '') + ' | ' + e.innerText.replace(/\s+/g,' ').slice(0,50) + ' | visible=' + !!(e.offsetParent)));
+console.log('buttons matching /midi/i (in DOM order):'); matches.forEach((m, i) => console.log('  ' + i + ': ' + m));
+await p.click('#tabs button[data-tab="midi"]'); await p.waitForTimeout(600);
+console.log('After clicking the real MIDI tab -> #pianoRollCanvas visible:', await p.locator('#pianoRollCanvas').isVisible(), '| gumCalls:', await p.evaluate(() => window.__gum), '| pageErrors:', errs.length);
+console.log('active tab:', await p.$eval('#tabs button.active', e => e.dataset.tab));
+await b.close(); srv.kill();

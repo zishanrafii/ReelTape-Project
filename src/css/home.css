@@ -1,0 +1,88 @@
+/* ==========================================================================
+   home.css — Creative Home / Project Hub (Phase 2). Tokens only.
+   ========================================================================== */
+.home-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-16); flex-wrap: wrap; margin-bottom: var(--space-16); }
+.home-title { font: var(--text-display-weight) var(--text-display-size)/var(--text-display-lh) var(--font-display); letter-spacing: var(--text-display-ls); }
+.home-title:focus-visible { outline-offset: 4px; }
+.home-sub { color: var(--text-secondary); margin-top: var(--space-4); }
+.home-status:empty { display: none; }
+.home-status { margin-bottom: var(--space-16); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-panel); }
+.home-section { margin-top: var(--space-24); }
+.home-h3 { font: var(--text-section-weight) var(--text-section-size)/var(--text-section-lh) var(--font-display); margin: 0 0 var(--space-12); }
+.home-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); flex-wrap: wrap; margin-bottom: var(--space-12); }
+.home-toolbar .home-h3 { margin: 0; }
+.search-field input { min-width: 220px; }
+
+/* ---- Continue creating ---- */
+.hero-card {
+  display: grid; grid-template-columns: minmax(180px, 280px) 1fr; gap: var(--space-24); align-items: center;
+  padding: var(--space-20); border: 1px solid var(--border-control); border-radius: var(--radius-lg);
+  background: linear-gradient(180deg, var(--surface-elevated), var(--surface-panel)); box-shadow: var(--shadow-medium);
+}
+.hero-visual { height: 112px; border-radius: var(--radius-md); background: var(--surface-inset); border: 1px solid var(--border); padding: var(--space-8); }
+.hero-visual svg { width: 100%; height: 100%; display: block; }
+.hero-info { min-width: 0; display: flex; flex-direction: column; gap: var(--space-6); }
+.hero-name { font: var(--text-title-weight) var(--text-title-size)/var(--text-title-lh) var(--font-display); letter-spacing: var(--text-title-ls); overflow-wrap: anywhere; }
+.hero-meta { color: var(--text-secondary); font-family: var(--font-mono); font-size: var(--text-compact-size); }
+.hero-edited { color: var(--text-muted); font-size: var(--text-caption-size); margin-bottom: var(--space-8); }
+
+/* deterministic visual colour from the theme-aware track palette */
+.project-visual-svg path { fill: var(--track-1); }
+.vc-1 path { fill: var(--track-1); } .vc-2 path { fill: var(--track-2); } .vc-3 path { fill: var(--track-3); } .vc-4 path { fill: var(--track-4); }
+.vc-5 path { fill: var(--track-5); } .vc-6 path { fill: var(--track-6); } .vc-7 path { fill: var(--track-7); } .vc-8 path { fill: var(--track-8); }
+.is-empty .project-visual-svg path { fill: var(--border-control); }
+
+/* ---- Templates ---- */
+.template-list { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: var(--space-12); }
+.template-card {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: var(--space-4); width: 100%; height: 100%;
+  text-align: left; padding: var(--space-12) var(--space-16); background: var(--surface-panel); border-radius: var(--radius-lg);
+}
+.template-name { font: 600 var(--text-panel-size)/var(--text-panel-lh) var(--font-display); color: var(--text); }
+.template-desc { font-size: var(--text-caption-size); color: var(--text-secondary); font-weight: 400; line-height: var(--text-caption-lh); }
+
+/* ---- Project grid / cards ---- */
+.project-grid { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--space-12); }
+.project-card { position: relative; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-panel); box-shadow: var(--shadow-low); transition: var(--transition-hover); }
+.project-card:hover, .project-card:focus-within { border-color: var(--accent); }
+.project-open {
+  display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: var(--space-4); width: 100%; text-align: left;
+  padding: var(--space-12); background: transparent; border: 0; border-radius: var(--radius-lg); min-height: 0; font-weight: 400;
+}
+.project-open:hover:not(:disabled) { background: var(--surface-hover); border: 0; }
+.project-open:focus-visible { outline-offset: 2px; }
+.project-visual { height: 64px; border-radius: var(--radius-md); background: var(--surface-inset); border: 1px solid var(--border); padding: var(--space-6); margin-bottom: var(--space-6); }
+.project-visual svg { width: 100%; height: 100%; display: block; }
+.project-name { font: 600 var(--text-panel-size)/var(--text-panel-lh) var(--font-display); color: var(--text); overflow-wrap: anywhere; padding-right: var(--space-32); }
+.project-fav { color: var(--accent-text); }
+.project-meta { font: 400 var(--text-caption-size)/var(--text-caption-lh) var(--font-mono); color: var(--text-secondary); }
+.project-edited { font-size: var(--text-caption-size); color: var(--text-muted); }
+.project-menu-btn { position: absolute; top: var(--space-8); right: var(--space-8); }
+.project-card .project-menu-btn { background: color-mix(in srgb, var(--surface-panel) 85%, transparent); }
+.hero-info .project-menu-btn { position: static; }
+
+/* ---- menu items ---- */
+.menu .menu-item { justify-content: flex-start; font-weight: 400; }
+.menu .menu-item.danger-text { color: var(--danger-text); }
+.menu .menu-item:focus-visible { outline-offset: -2px; background: var(--surface-selected); }
+
+@media (max-width: 900px) {
+  .hero-card { grid-template-columns: 1fr; }
+  .hero-visual { height: 88px; }
+}
+@media (max-width: 480px) {
+  .home-title { font-size: var(--text-title-size); }
+  .home-head .toolbar { width: 100%; }
+  .home-head .toolbar button { flex: 1 1 140px; }
+  .search-field, .search-field input { width: 100%; }
+  .home-toolbar .toolbar { width: 100%; }
+  .project-grid { grid-template-columns: 1fr; }
+  .template-list { grid-template-columns: 1fr 1fr; }
+  .hero-card { padding: var(--space-12); gap: var(--space-12); }
+}
+@media (pointer: coarse) {
+  button.project-menu-btn { width: var(--touch-target); height: var(--touch-target); }
+  .project-name { padding-right: var(--space-48); }
+  .menu .menu-item { min-height: var(--touch-target); }
+  .project-open { padding-top: var(--space-16); }
+}

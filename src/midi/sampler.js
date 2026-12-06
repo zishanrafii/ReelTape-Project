@@ -15,6 +15,8 @@ export class Sampler {
     this.buffer = null;
     this.rootNote = 60; // C4
     this.name = 'Empty Sampler';
+    this.start = 0; // normalized [0, 1] sample-region start
+    this.end = 1;   // normalized [0, 1] sample-region end
     this._active = new Map();
   }
 
@@ -25,8 +27,13 @@ export class Sampler {
     return this.buffer;
   }
 
-  setRootNote(note) {
-    this.rootNote = note;
+  setRootNote(note) { this.rootNote = Math.max(0, Math.min(127, Math.round(note))); }
+
+  setRegion(start = this.start, end = this.end) {
+    const a = Math.max(0, Math.min(0.999, Number(start) || 0));
+    const b = Math.max(a + 0.001, Math.min(1, Number(end) || 1));
+    this.start = a; this.end = b;
+    return { start: this.start, end: this.end };
   }
 
   noteOn(note, velocity = 0.9, atTime = null) {
@@ -40,23 +47,39 @@ export class Sampler {
     src.connect(g);
     g.connect(this.dest);
     g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(Math.max(0.05, velocity), t0 + 0.005);
-    src.start(t0);
-    this._active.set(note, { src, g });
+    g.gain.exponentialRampToValueAtTime(Math.max(0.05, Math.min(1, Number(velocity) || 0.05)), t0 + 0.005);
+    const duration = this.buffer.duration || 0;
+    const startOffset = duration * this.start;
+    const regionDuration = Math.max(0.001, duration * (this.end - this.start));
+    src.start(t0, startOffset, regionDuration);
+    if (!this._active.has(note)) this._active.set(note, []);
+    this._active.get(note).push({ src, g, peak: Math.max(0.05, Math.min(1, Number(velocity) || 0.05)) });
   }
 
   noteOff(note, tRelease) {
-    const v = this._active.get(note);
-    if (!v) return;
+    const voices = this._active.get(note);
+    if (!voices || !voices.length) return;
+    const v = voices.shift();
     const t = tRelease ?? this.ctx.currentTime;
     v.g.gain.cancelScheduledValues(t);
-    v.g.gain.setValueAtTime(Math.max(v.g.gain.value, 0.0001), t);
+    v.g.gain.setValueAtTime(Math.max(v.peak, 0.0001), t);
     v.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
     try { v.src.stop(t + 0.1); } catch (e) { /* already stopped */ }
-    this._active.delete(note);
+    if (!voices.length) this._active.delete(note);
   }
 
   allNotesOff() {
-    this._active.forEach((v, note) => this.noteOff(note));
+    for (const voices of this._active.values()) {
+      for (const v of voices) {
+        const t = this.ctx.currentTime;
+        try {
+          v.g.gain.cancelScheduledValues(t);
+          v.g.gain.setValueAtTime(Math.max(v.peak, 0.0001), t);
+          v.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.01);
+          v.src.stop(t + 0.02);
+        } catch (e) { /* source may already have ended */ }
+      }
+    }
+    this._active.clear();
   }
 }

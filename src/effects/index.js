@@ -4,13 +4,14 @@
 // describes each param for generic UI slider generation (see ui/fxRack.js)
 // so adding a new effect never requires bespoke UI code.
 import { createParametricEQ, createGraphicEQ } from './eq.js';
-import { createCompressor, createMultibandCompressor, createLimiter, createNoiseGate, createDeEsser } from './dynamics.js';
+import { createCompressor, createMultibandCompressor, createLimiter, createNoiseGate, createDeEsser, createExpander, createSidechainCompressor } from './dynamics.js';
 import { createSaturation, createTubeEmulator, createTapeEmulator, createExciter, createDistortion, createBitcrusher } from './colour.js';
 import { createChorus, createFlanger, createPhaser, createVibrato, createTremolo } from './modulation.js';
 import { createStereoWidener } from './spatial.js';
+import { createReverb, createDelay } from './timeBased.js';
 import { ensureWorkletsLoaded } from './worklets.js';
 
-const WORKLET_TYPES = new Set(['noiseGate', 'gate', 'bitcrusher']);
+const WORKLET_TYPES = new Set(['noiseGate', 'gate', 'bitcrusher', 'expander', 'sidechainCompressor']);
 
 export const EFFECT_REGISTRY = {
   parametricEq: {
@@ -82,6 +83,43 @@ export const EFFECT_REGISTRY = {
       { name: 'attack', label: 'Attack', min: 0.5, max: 200, step: 0.5, unit: 'ms' },
       { name: 'release', label: 'Release', min: 5, max: 1000, step: 5, unit: 'ms' },
       { name: 'range', label: 'Range', min: 0, max: 1, step: 0.05, unit: '' }
+    ]
+  },
+  expander: {
+    label: 'Downward Expander', category: 'Dynamics', create: createExpander, defaultParams: { thresholdDb: -42, ratio: 2, attack: 8, release: 180, rangeDb: 36 },
+    paramSchema: [
+      { name: 'thresholdDb', label: 'Threshold', min: -80, max: 0, step: 1, unit: 'dB' },
+      { name: 'ratio', label: 'Ratio', min: 1, max: 10, step: 0.1, unit: ':1' },
+      { name: 'attack', label: 'Attack', min: 0.5, max: 200, step: 0.5, unit: 'ms' },
+      { name: 'release', label: 'Release', min: 5, max: 1000, step: 5, unit: 'ms' },
+      { name: 'rangeDb', label: 'Range', min: 0, max: 60, step: 1, unit: 'dB' }
+    ]
+  },
+  sidechainCompressor: {
+    label: 'Sidechain Compressor', category: 'Dynamics', create: createSidechainCompressor, defaultParams: { thresholdDb: -24, ratio: 6, attack: 3, release: 180, makeupDb: 0 },
+    paramSchema: [
+      { name: 'thresholdDb', label: 'Threshold', min: -60, max: 0, step: 1, unit: 'dB' },
+      { name: 'ratio', label: 'Ratio', min: 1, max: 20, step: 0.5, unit: ':1' },
+      { name: 'attack', label: 'Attack', min: 0.5, max: 200, step: 0.5, unit: 'ms' },
+      { name: 'release', label: 'Release', min: 5, max: 1000, step: 5, unit: 'ms' },
+      { name: 'makeupDb', label: 'Makeup', min: 0, max: 24, step: 0.5, unit: 'dB' }
+    ]
+  },
+  reverb: {
+    label: 'Convolution Reverb', category: 'Time', create: createReverb, defaultParams: { decay: 2.4, damping: 9000, mix: 28 },
+    paramSchema: [
+      { name: 'decay', label: 'Decay', min: 0.2, max: 8, step: 0.1, unit: 's' },
+      { name: 'damping', label: 'Damping', min: 1000, max: 18000, step: 100, unit: 'Hz' },
+      { name: 'mix', label: 'Wet Mix', min: 0, max: 100, step: 1, unit: '%' }
+    ]
+  },
+  delay: {
+    label: 'Stereo Delay', category: 'Time', create: createDelay, defaultParams: { time: 320, feedback: 32, tone: 7000, mix: 25 },
+    paramSchema: [
+      { name: 'time', label: 'Delay Time', min: 5, max: 2000, step: 1, unit: 'ms' },
+      { name: 'feedback', label: 'Feedback', min: 0, max: 90, step: 1, unit: '%' },
+      { name: 'tone', label: 'Tone', min: 500, max: 16000, step: 100, unit: 'Hz' },
+      { name: 'mix', label: 'Wet Mix', min: 0, max: 100, step: 1, unit: '%' }
     ]
   },
   deEsser: {
@@ -176,25 +214,66 @@ export const EFFECT_REGISTRY = {
   }
 };
 
+// Own-property lookup: the registry is a plain object, so `EFFECT_REGISTRY['constructor']` or
+// `['toString']` used to resolve to inherited Object functions (truthy, but with no .create) and
+// crash playback with a confusing TypeError. Project files are untrusted input.
+export function hasEffectType(type) {
+  return typeof type === 'string'
+    && Object.prototype.hasOwnProperty.call(EFFECT_REGISTRY, type)
+    && !!EFFECT_REGISTRY[type]
+    && typeof EFFECT_REGISTRY[type].create === 'function';
+}
+
 export async function createEffect(ctx, type) {
+  if (!hasEffectType(type)) throw new Error(`Unknown effect type: ${type}`);
   const def = EFFECT_REGISTRY[type];
-  if (!def) throw new Error(`Unknown effect type: ${type}`);
   if (WORKLET_TYPES.has(type)) await ensureWorkletsLoaded(ctx);
   return def.create(ctx);
 }
 
 // Builds a live in-series effect chain from persisted insert descriptors
 // ([{type, params, bypassed}, ...]) — used by Mixer for both playback and
-// offline mixdown rendering. Returns {input, output, instances}.
+// offline mixdown rendering. Returns {input, output, instances, skipped}.
+//
+// Phase 3 (Task 4): an insert whose effect is not available (plugin disabled/removed/not installed
+// on this device, unknown type, or one that fails to start) is SKIPPED for this pass instead of
+// rejecting the whole playback/export. The descriptor itself is never touched, so the project keeps
+// the insert (type, params, bypass) and it works again as soon as the plugin is back.
+// `instances` stays index-aligned with `descriptors` (null where skipped) because the FX rack
+// addresses live effects by descriptor index. `skipped` = [{ index, type, reason: 'missing'|'failed', message? }].
 export async function buildEffectChain(ctx, descriptors = []) {
+  const list = Array.isArray(descriptors) ? descriptors : [];
   const instances = [];
-  for (const desc of descriptors) {
-    const fx = await createEffect(ctx, desc.type);
-    fx.setParams(desc.params || {});
-    fx.setBypass(!!desc.bypassed);
-    instances.push(fx);
+  const skipped = [];
+  for (let index = 0; index < list.length; index++) {
+    const desc = list[index];
+    const type = desc && desc.type;
+    if (!hasEffectType(type)) {
+      skipped.push({ index, type: String(type), reason: 'missing' });
+      instances.push(null);
+      continue;
+    }
+    // Bypassed inserts are kept in the project descriptor but omitted from
+    // the live graph. This avoids allocating filters/worklets and processing
+    // audio through effects that are explicitly disabled. Keep the array
+    // index stable for FX-rack and sidechain descriptor lookups.
+    if (desc?.bypassed) {
+      instances.push(null);
+      continue;
+    }
+    try {
+      const fx = await createEffect(ctx, type);
+      fx.setParams(desc.params || {});
+      fx.setBypass(!!desc.bypassed);
+      instances.push(fx);
+    } catch (err) {
+      console.warn(`Effect "${type}" could not be started and was skipped for this pass:`, err);
+      skipped.push({ index, type, reason: 'failed', message: err && err.message ? err.message : String(err) });
+      instances.push(null);
+    }
   }
-  if (!instances.length) return { input: null, output: null, instances };
-  for (let i = 0; i < instances.length - 1; i++) instances[i].output.connect(instances[i + 1].input);
-  return { input: instances[0].input, output: instances[instances.length - 1].output, instances };
+  const live = instances.filter(Boolean);
+  if (!live.length) return { input: null, output: null, instances, skipped };
+  for (let i = 0; i < live.length - 1; i++) live[i].output.connect(live[i + 1].input);
+  return { input: live[0].input, output: live[live.length - 1].output, instances, skipped };
 }

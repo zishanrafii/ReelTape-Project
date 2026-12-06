@@ -1,0 +1,139 @@
+/* ======================================================================
+   Phase 3 — Recording Studio & Timeline presentation layer.
+   Presentation-only: existing controls, canvas IDs, event handlers,
+   audio buffers, clip geometry and persistence contracts remain intact.
+   ====================================================================== */
+
+/* Recording console: give the live input surface a clear focal hierarchy. */
+.recording-studio-view { display: grid; gap: clamp(var(--space-12), 1.4vw, var(--space-20)); }
+.recording-console-panel {
+  position: relative;
+  overflow: hidden;
+  border-color: color-mix(in srgb, var(--rec) 32%, var(--border));
+  background:
+    radial-gradient(ellipse at 4% 0%, color-mix(in srgb, var(--rec) 9%, transparent), transparent 48%),
+    linear-gradient(145deg, var(--surface-elevated), var(--surface-panel));
+}
+.recording-console-panel::before {
+  content: "INPUT MONITOR";
+  display: block;
+  margin-bottom: var(--space-12);
+  color: var(--text-muted);
+  font: 600 var(--text-meta-size)/1 var(--font-mono);
+  letter-spacing: .16em;
+}
+.recording-console-panel .status-line { display: flex; align-items: center; gap: var(--space-8); }
+.recording-console-panel #statusText { font-size: var(--text-body-size); font-weight: 600; letter-spacing: .02em; }
+.recording-console-panel #timecode {
+  font-size: clamp(32px, 4vw, 54px) !important;
+  line-height: 1.05;
+  letter-spacing: -.055em;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-text);
+  text-shadow: 0 0 22px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.recording-console-panel .vu-meter { flex: 0 0 116px; padding: var(--space-8); border: 1px solid var(--border); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--surface-inset) 82%, transparent); }
+.live-recording-waveform {
+  display: block;
+  width: 100%;
+  min-height: 132px;
+  border: 1px solid color-mix(in srgb, var(--rec) 24%, var(--border));
+  border-radius: var(--radius-md);
+  background: radial-gradient(ellipse at center, color-mix(in srgb, var(--rec) 7%, var(--surface-inset)), var(--surface-inset));
+  box-shadow: inset 0 0 28px color-mix(in srgb, var(--rec) 6%, transparent);
+}
+.recording-studio-view > .panel:not(.recording-console-panel) h2 { display: flex; align-items: baseline; gap: var(--space-8); }
+.recording-studio-view > .panel:not(.recording-console-panel) { transition: border-color var(--motion-normal) var(--ease-standard), box-shadow var(--motion-normal) var(--ease-standard); }
+.recording-studio-view > .panel:not(.recording-console-panel):focus-within { border-color: var(--border-accent); box-shadow: var(--shadow-low), 0 0 18px color-mix(in srgb, var(--accent) 7%, transparent); }
+#takesList .take-item { border-radius: var(--radius-md); background: color-mix(in srgb, var(--surface-elevated) 82%, transparent); }
+
+/* Timeline editor: clear tool tiers, persistent track identity and readable clips. */
+.timeline-studio-view { min-width: 0; }
+.timeline-studio-panel { min-width: 0; overflow: hidden; }
+.timeline-studio-panel > h2 { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-8); }
+.timeline-primary-toolbar,
+.timeline-edit-toolbar,
+.timeline-record-toolbar {
+  align-items: center;
+  padding: var(--space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface-inset) 64%, transparent);
+}
+.timeline-primary-toolbar { border-color: color-mix(in srgb, var(--accent) 24%, var(--border)); }
+.timeline-primary-toolbar button, .timeline-edit-toolbar button, .timeline-record-toolbar button { min-height: 38px; }
+.timeline-edit-toolbar { background: color-mix(in srgb, var(--surface-control) 64%, transparent); }
+.timeline-record-toolbar { background: color-mix(in srgb, var(--color-audio) 5%, var(--surface-inset)); }
+#selectionCount { margin-left: auto; font-variant-numeric: tabular-nums; }
+#timelineContainer { min-width: 0; }
+#timelineContainer > .timeline-ruler {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  height: 30px;
+  margin-left: 216px;
+  border-color: var(--border-accent);
+  background: color-mix(in srgb, var(--surface-elevated) 94%, transparent);
+  backdrop-filter: blur(12px);
+}
+#timelineContainer .timeline-wrap {
+  max-height: min(68vh, 760px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  background-image: linear-gradient(to right, color-mix(in srgb, var(--grid-line) 36%, transparent) 1px, transparent 1px);
+  background-size: 48px 100%;
+}
+#timelineContainer .timeline-track-row { min-height: 76px; }
+#timelineContainer .timeline-track-label {
+  width: 216px;
+  min-height: 76px;
+  gap: var(--space-6);
+  padding-inline: var(--space-12);
+  border-right-color: var(--border-accent);
+  background: color-mix(in srgb, var(--surface-elevated) 96%, transparent);
+  box-shadow: 8px 0 18px color-mix(in srgb, black 10%, transparent);
+}
+#timelineContainer .lane-color { width: 20px; height: 20px; }
+#timelineContainer .lane-name { font-size: var(--text-caption-size); font-weight: 600; }
+#timelineContainer .lane-btn { width: 28px; height: 28px; border-radius: var(--radius-sm); }
+#timelineContainer .timeline-lane { min-height: 76px; background: repeating-linear-gradient(to right, transparent 0, transparent 47px, color-mix(in srgb, var(--grid-line) 58%, transparent) 48px); }
+#timelineContainer .clip { top: 8px; bottom: 8px; min-height: 58px; border-radius: var(--radius-sm); }
+#timelineContainer .clip canvas { opacity: .72; }
+#timelineContainer .clip-name { top: 5px; left: 8px; z-index: 2; font-size: var(--text-meta-size); font-weight: 700; text-shadow: 0 1px 3px color-mix(in srgb, black 70%, transparent); }
+#timelineContainer .clip-handle { width: 12px; background: color-mix(in srgb, var(--surface-elevated) 10%, transparent); }
+#timelineContainer .clip-handle:hover { background: color-mix(in srgb, white 28%, transparent); }
+#timelineContainer .timeline-group-header { position: sticky; left: 0; z-index: 3; min-height: 38px; }
+#timelineContainer .timeline-group-header .group-name { font-weight: 700; }
+#timelineContainer .playhead { z-index: 5; width: 2px; }
+
+@media (min-width: 1200px) {
+  .recording-studio-view { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .recording-console-panel { grid-column: 1 / -1; }
+  .recording-console-panel .live-recording-waveform { min-height: 168px; }
+  .timeline-studio-panel { padding: clamp(var(--space-16), 1.4vw, var(--space-24)); }
+}
+@media (max-width: 760px) {
+  .recording-console-panel .vu-meter { flex-basis: 84px; width: 84px; }
+  .recording-console-panel .vu-meter svg { width: 100%; }
+  .live-recording-waveform { min-height: 96px; }
+  .timeline-primary-toolbar, .timeline-edit-toolbar, .timeline-record-toolbar { gap: var(--space-6); }
+  .timeline-primary-toolbar button, .timeline-edit-toolbar button, .timeline-record-toolbar button { min-height: var(--touch-target); }
+  #selectionCount { margin-left: 0; }
+  #timelineContainer > .timeline-ruler { margin-left: 152px; }
+  #timelineContainer .timeline-track-label { width: 152px; min-height: 68px; padding-inline: var(--space-6); }
+  #timelineContainer .timeline-track-row, #timelineContainer .timeline-lane { min-height: 68px; }
+  #timelineContainer .lane-btn { width: 26px; height: 26px; }
+  #timelineContainer .clip { top: 7px; bottom: 7px; min-height: 52px; }
+}
+@media (max-width: 420px) {
+  .recording-console-panel #timecode { font-size: 30px !important; }
+  .recording-console-panel .vu-meter { flex-basis: 68px; width: 68px; }
+  #timelineContainer > .timeline-ruler { margin-left: 132px; }
+  #timelineContainer .timeline-track-label { width: 132px; }
+  #timelineContainer .lane-btn { width: 24px; height: 24px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .recording-studio-view > .panel:not(.recording-console-panel),
+  .timeline-primary-toolbar button, .timeline-edit-toolbar button, .timeline-record-toolbar button { transition: none; }
+}

@@ -4,7 +4,7 @@
 // Bump CACHE_VERSION whenever shipped files change — this is the app's whole
 // "version management" story: it forces old caches to be dropped on activate.
 
-const CACHE_VERSION = 'reeltape-v1.1.0'; // Phase 6: Lyrics Studio upgrade
+const CACHE_VERSION = 'reeltape-v2.33.0'; // ReelTape 2.8.0 release candidate
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 

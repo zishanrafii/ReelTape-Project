@@ -1,6 +1,20 @@
 {
-  "appName": "Reeltape",
-  "version": "2.0.0",
-  "scrollSpeedLabels": ["Off", "Slow", "Medium", "Fast", "Fastest"],
-  "fxPresetNames": ["dry", "radio", "hall", "stadium", "doubler", "deep", "chipmunk"]
+  "appName": "ReelTape",
+  "version": "2.8.0",
+  "scrollSpeedLabels": [
+    "Off",
+    "Slow",
+    "Medium",
+    "Fast",
+    "Fastest"
+  ],
+  "fxPresetNames": [
+    "dry",
+    "radio",
+    "hall",
+    "stadium",
+    "doubler",
+    "deep",
+    "chipmunk"
+  ]
 }

@@ -1,0 +1,53 @@
+import os, time, re
+from playwright.sync_api import sync_playwright
+from lib import *
+EVIL='<img src=x onerror=alert(1)>'
+with serve(REPO), sync_playwright() as p:
+    b=p.chromium.launch(args=FAKE); ctx=b.new_context(viewport={'width':1440,'height':900},service_workers='block',accept_downloads=True); page=ctx.new_page(); errs=[]; dlgs=[]
+    page.on('pageerror',lambda e:errs.append(str(e))); page.on('dialog',lambda d:(dlgs.append(d.type),d.dismiss())); page.add_init_script(GUM)
+    page.goto(URL); page.wait_for_timeout(800)
+    ck("A: Home first, no mic request, empty state", tab(page)=='home' and page.evaluate("window.__gum")==0 and 'next song starts here' in page.inner_text('#homeHub') and not page.is_visible('.project-grid'))
+    page.click('#homeNewBtn'); page.wait_for_timeout(1500)
+    ck("B: New Project -> workspace, default name, no mic", tab(page)=='record' and page.input_value('#projectNameInput')=='Untitled Song' and page.evaluate("window.__gum")==0)
+    page.click('#tabs button[data-tab="home"]'); page.wait_for_timeout(700)
+    d=page.evaluate(IDB); ck("B: appears on Home while empty; record+summary written; DB v3", cards(page)==['Untitled Song'] and d['recs']==1 and d['meta']==['Untitled Song'] and d['ver']==3 and 'Empty project' in page.inner_text('.project-card'), d)
+    page.click('.template-card[data-template="beat"]'); page.wait_for_timeout(2200)
+    ck("B: Beat template -> MIDI tab, 92 BPM, bass", tab(page)=='midi' and page.input_value('#bpmSlider')=='92' and page.input_value('#midiInstrumentSelect')=='bass')
+    page.click('#tabs button[data-tab="home"]'); page.wait_for_timeout(400); page.click('.template-card[data-template="songwriting"]'); page.wait_for_timeout(1500)
+    ck("B: Songwriting -> Lyrics tab at 84 BPM", tab(page)=='lyrics' and page.input_value('#bpmSlider')=='84')
+    page.fill('#lyricsInput','Hello from the verse\nSecond line'); page.fill('#keyInput','A minor'); page.click('#lyricsShowBtn'); page.wait_for_timeout(300)
+    page.click('#tabs button[data-tab="home"]'); page.wait_for_timeout(900)
+    ck("C: going Home saves the open project first (lyrics-only counts as content)", 'Lyrics' in page.inner_text('.hero-meta') or 'A minor' in page.inner_text('.hero-meta'), page.inner_text('.hero-meta'))
+    page.reload(); page.wait_for_timeout(900)
+    ck("D: projects survive reload; Home first", len(cards(page))==3 and tab(page)=='home', cards(page))
+    page.locator('.project-card').filter(has=page.locator('.project-name', has_text=re.compile(r'Untitled Song 3|Untitled Song$'))).first.locator('.project-open').click(); page.wait_for_timeout(100)
+    page.wait_for_timeout(1800)
+    # open the lyrics project explicitly via hero (most recent)
+    page.click('#tabs button[data-tab="home"]'); page.wait_for_timeout(600); page.click('#homeContinueBtn'); page.wait_for_timeout(1800)
+    ck("D: Continue lands on Lyrics for a lyrics-only project and the editor mirrors the saved text", tab(page)=='lyrics' and 'Hello from the verse' in page.eval_on_selector('#lyricsInput','e=>e.value') and page.evaluate("window.__gum")==0)
+    # E rename
+    page.click('#tabs button[data-tab="home"]'); page.wait_for_timeout(500)
+    page.locator('.project-card').first.locator('.project-menu-btn').click(); page.click('.menu [role=menuitem]:has-text("Rename")'); page.wait_for_timeout(250)
+    ck("E: rename dialog modal + input focused", page.evaluate("document.querySelector('dialog[open]').matches(':modal') && document.activeElement.tagName==='INPUT'"))
+    page.fill('dialog[open] input','  '); page.click('dialog[open] button.primary'); page.wait_for_timeout(150)
+    ck("E: empty name rejected inline (aria-invalid)", page.eval_on_selector('dialog[open] input','e=>e.getAttribute("aria-invalid")')=='true')
+    page.fill('dialog[open] input',EVIL+' 歌'); page.keyboard.press('Enter'); page.wait_for_timeout(900)
+    ck("E: hostile name shown as text; no <img>; no alert", EVIL in page.inner_text('.hero-name') and page.locator('.project-card img, .hero-card img').count()==0 and 'alert' not in dlgs)
+    page.reload(); page.wait_for_timeout(900); ck("E: rename persisted", any(EVIL in n for n in cards(page)))
+    # open project renamed -> autosave must not revert; wait real autosave window
+    page.click('#homeContinueBtn'); page.wait_for_timeout(1800); page.click('#tabs button[data-tab="home"]'); page.wait_for_timeout(400)
+    page.locator('.project-card').first.locator('.project-menu-btn').click(); page.click('.menu [role=menuitem]:has-text("Rename")'); page.fill('dialog[open] input','Live Rename'); page.keyboard.press('Enter'); page.wait_for_timeout(700)
+    page.wait_for_timeout(23000); d=page.evaluate(IDB)
+    ck("E: renaming the OPEN project survives autosave", 'Live Rename' in d['names'] and 'Live Rename' in d['meta'], d['names'])
+    # F delete
+    n0=len(cards(page)); page.locator('.project-card').first.locator('.project-menu-btn').click(); page.click('.menu [role=menuitem]:has-text("Delete")'); page.wait_for_timeout(250)
+    t=page.evaluate("(()=>{const d=document.querySelector('dialog[open]');return [d.querySelector('.dialog-title').textContent,document.activeElement.textContent,d.querySelector('.dialog-body').textContent]})()")
+    ck("F: delete dialog names project, says irreversible, focuses the safe choice", 'Live Rename' in t[0] and t[1]=='Keep project' and 'cannot be undone' in t[2], t)
+    page.click('dialog[open] button:has-text("Keep project")'); page.wait_for_timeout(250); ck("F: cancel keeps it", len(cards(page))==n0)
+    page.locator('.project-card').first.locator('.project-menu-btn').click(); page.click('.menu [role=menuitem]:has-text("Delete")'); page.wait_for_timeout(200); page.click('dialog[open] button.danger'); page.wait_for_timeout(1000)
+    ck("F: delete removes exactly one project", len(cards(page))==n0-1 and 'Live Rename' not in cards(page))
+    page.wait_for_timeout(23000); d=page.evaluate(IDB)
+    ck("F: deleting the OPEN project is not resurrected by autosave; summary table consistent", 'Live Rename' not in d['names'] and d['recs']==len(d['meta'])==n0-1, d['names'])
+    page.reload(); page.wait_for_timeout(800); ck("F: deletion persisted", len(cards(page))==n0-1)
+    ck("no native dialogs, no page errors", dlgs==[] and errs==[], (dlgs,errs)); b.close()
+summary()

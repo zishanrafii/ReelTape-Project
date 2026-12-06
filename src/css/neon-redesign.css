@@ -1,0 +1,174 @@
+/* ==========================================================================
+   neon-redesign.css — ReelTape Futuristic Neon UI layer
+   Presentation-only overrides. Existing DOM hooks, IDs, event handlers and
+   feature component contracts remain owned by the original application.
+   ========================================================================== */
+
+.app-shell {
+  width: min(100%, var(--content-max));
+  max-width: var(--content-max);
+  margin-inline: auto;
+  padding-inline: clamp(var(--space-8), 1.5vw, var(--space-24));
+}
+
+body {
+  background:
+    radial-gradient(900px 520px at 8% -12%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 68%),
+    radial-gradient(760px 460px at 96% 4%, color-mix(in srgb, var(--accent-secondary) 10%, transparent), transparent 70%),
+    var(--surface-app);
+}
+
+header.app-header {
+  position: relative;
+  align-items: center;
+  padding: var(--space-16) var(--space-20);
+  margin: 0 0 var(--space-16);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(115deg, var(--surface-elevated), var(--surface-panel) 62%, color-mix(in srgb, var(--surface-panel) 86%, var(--accent)));
+  box-shadow: var(--shadow-low);
+}
+header.app-header::after {
+  content: ''; position: absolute; left: var(--space-20); right: var(--space-20); bottom: 0; height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent), color-mix(in srgb, var(--accent-secondary) 75%, transparent), transparent);
+  opacity: .75;
+}
+header.app-header .brand .eyebrow { color: var(--accent-text); letter-spacing: .22em; }
+header.app-header h1 {
+  font-size: clamp(22px, 2.2vw, 30px);
+  line-height: 1.05;
+  letter-spacing: .035em;
+  text-transform: uppercase;
+  background: var(--accent-gradient);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+header.app-header .header-actions { align-items: center; flex-wrap: wrap; }
+header.app-header .header-actions button { min-width: var(--control-h-lg); }
+
+.tabs {
+  position: sticky; top: 0; z-index: var(--z-sticky);
+  gap: var(--space-4); padding: var(--space-4); margin: 0 0 var(--space-20);
+  border: 1px solid var(--border); border-radius: var(--radius-lg);
+  background: var(--surface-glass); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--shadow-low);
+  scrollbar-width: thin;
+}
+.tabs button {
+  min-height: 38px; padding-inline: var(--space-12); border-radius: var(--radius-md);
+  color: var(--text-secondary); font-family: var(--font-body); font-weight: 600; letter-spacing: 0;
+}
+.tabs button::after { left: 22%; right: 22%; bottom: 2px; height: 2px; border-radius: var(--radius-pill); }
+.tabs button[aria-selected="true"], .tabs button.active {
+  color: var(--accent-text); background: var(--surface-selected);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.tabs button[aria-selected="true"]::after, .tabs button.active::after {
+  background: var(--accent); box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 65%, transparent);
+}
+
+main#main { min-width: 0; outline-offset: 6px; }
+.view { min-width: 0; }
+.view.active { animation: neon-view-in var(--motion-normal) var(--ease-enter); }
+@keyframes neon-view-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+
+.panel {
+  position: relative; overflow: clip;
+  border-color: color-mix(in srgb, var(--border) 78%, var(--accent));
+  background: linear-gradient(145deg, color-mix(in srgb, var(--surface-elevated) 88%, transparent), var(--surface-panel) 72%);
+  box-shadow: var(--shadow-low);
+  transition: border-color var(--motion-normal) var(--ease-standard), box-shadow var(--motion-normal) var(--ease-standard), transform var(--motion-normal) var(--ease-standard);
+}
+.panel:focus-within { border-color: var(--border-accent); }
+.panel h2, .panel-title { letter-spacing: .015em; }
+.panel h2 .sub { letter-spacing: 0; }
+
+button.primary, button.on, button[aria-pressed="true"] {
+  background: var(--accent-gradient); border-color: var(--accent);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+button.primary:hover:not(:disabled), button.on:hover:not(:disabled), button[aria-pressed="true"]:hover:not(:disabled) {
+  box-shadow: var(--glow-accent);
+}
+button.icon-btn.record { box-shadow: 0 0 18px color-mix(in srgb, var(--rec) 26%, transparent); }
+body.is-recording button.icon-btn.record { box-shadow: 0 0 0 4px color-mix(in srgb, var(--rec) 24%, transparent), 0 0 22px color-mix(in srgb, var(--rec) 38%, transparent); }
+
+input:not([type="checkbox"]):not([type="radio"]):focus, select:focus, textarea:focus {
+  border-color: var(--accent); box-shadow: var(--glow-accent);
+}
+.project-card {
+  overflow: hidden; border-color: color-mix(in srgb, var(--border) 82%, var(--accent));
+  background: linear-gradient(150deg, var(--surface-panel), color-mix(in srgb, var(--surface-panel) 90%, var(--accent)));
+}
+.project-card:hover, .project-card:focus-within { border-color: var(--accent); box-shadow: var(--glow-accent); transform: translateY(-2px); }
+.project-visual { border-color: color-mix(in srgb, var(--border) 65%, var(--accent)); background: radial-gradient(ellipse at 50% 100%, color-mix(in srgb, var(--accent) 12%, var(--surface-inset)), var(--surface-inset) 72%); }
+.hero-card { border-color: var(--border-accent); background: linear-gradient(120deg, var(--surface-elevated), color-mix(in srgb, var(--surface-panel) 88%, var(--accent))); }
+.hero-visual { border-color: color-mix(in srgb, var(--accent) 32%, var(--border)); box-shadow: inset 0 0 24px color-mix(in srgb, var(--accent) 8%, transparent); }
+
+.timeline-wrap { border-color: color-mix(in srgb, var(--border) 72%, var(--accent)); box-shadow: inset 0 0 24px color-mix(in srgb, var(--accent) 4%, transparent); }
+.clip { box-shadow: inset 0 1px 0 color-mix(in srgb, white 18%, transparent), 0 0 12px color-mix(in srgb, var(--color-audio) 14%, transparent); }
+.clip.selected { outline-color: var(--accent); box-shadow: var(--glow-accent); }
+.playhead { box-shadow: 0 0 10px color-mix(in srgb, var(--playhead) 55%, transparent); }
+.channel-strip, .fx-card, .take-item { border-color: color-mix(in srgb, var(--border) 82%, var(--accent)); }
+
+.transport-bar { padding-inline: max(var(--gutter), env(safe-area-inset-left)); }
+.transport-bar .transport-inner {
+  max-width: var(--content-max); border-color: color-mix(in srgb, var(--border-control) 72%, var(--accent));
+  background: color-mix(in srgb, var(--surface-elevated) 94%, transparent);
+  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+  box-shadow: var(--shadow-medium), 0 0 22px color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.transport-timecode { color: var(--accent-text); }
+
+.toast-region .toast, .toast { border-color: var(--border-accent); box-shadow: var(--shadow-high), 0 0 18px color-mix(in srgb, var(--accent) 10%, transparent); }
+:where(button, a, input, select, textarea, [role="tab"]):focus-visible { scroll-margin: var(--space-24); }
+
+@media (min-width: 1200px) {
+  body { padding-top: var(--space-20); }
+  .view.active { min-height: 52vh; }
+  .panel { padding: clamp(var(--space-16), 1.3vw, var(--space-24)); }
+}
+@media (max-width: 900px) {
+  .app-shell { padding-inline: var(--space-8); }
+  header.app-header { padding: var(--space-12); }
+  .tabs { top: 0; margin-bottom: var(--space-16); }
+  .panel { padding: var(--space-12); }
+}
+@media (max-width: 640px) {
+  body { padding: var(--space-8) var(--space-8) calc(112px + env(safe-area-inset-bottom)); }
+  .app-shell { padding-inline: 0; }
+  header.app-header { align-items: flex-start; gap: var(--space-8); }
+  header.app-header .brand .eyebrow { font-size: var(--text-meta-size); }
+  header.app-header h1 { font-size: var(--text-title-size); }
+  header.app-header .header-actions { justify-content: flex-end; gap: var(--space-4); }
+  header.app-header .header-actions button { min-width: var(--touch-target); min-height: var(--touch-target); }
+  .tabs { margin-inline: 0; padding: var(--space-2); gap: var(--space-2); }
+  .tabs button { min-height: var(--touch-target); padding-inline: var(--space-12); }
+  .panel { margin-bottom: var(--space-12); border-radius: var(--radius-md); }
+  .transport-bar { padding-inline: var(--space-4); }
+  .transport-bar .transport-inner { gap: var(--space-4); padding: var(--space-6); border-radius: var(--radius-lg); }
+  .transport-group { gap: var(--space-4); }
+  .transport-group + .transport-group { padding-left: var(--space-4); }
+  .transport-readout { gap: var(--space-4); }
+  .transport-timecode { font-size: var(--text-compact-size); }
+  button.icon-btn.record { width: 46px; height: 46px; }
+}
+@media (max-width: 380px) {
+  header.app-header .header-actions { gap: 0; }
+  header.app-header .header-actions button { min-width: 38px; }
+  .transport-inner .transport-group:nth-child(2) { display: none; }
+  .transport-timecode { font-size: var(--text-caption-size); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .project-card:hover, .project-card:focus-within { transform: none; }
+}
+
+/* MIDI surfaces keep their native canvas dimensions and scroll within the workspace. */
+#pianoRollWrap { max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; border-color: var(--border-accent) !important; }
+#pianoRollCanvas, #pianoRollVelocity { display: block; max-width: none; }
+#drumGrid { max-width: 100%; overflow-x: auto; overflow-y: hidden; padding-bottom: var(--space-8); overscroll-behavior-inline: contain; }
+.drum-step { min-width: 30px; min-height: 30px; transition: background var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard); }
+.drum-step.on { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--surface-inset) 35%, transparent), 0 0 8px color-mix(in srgb, var(--color-drum) 24%, transparent); }
+.drum-step.playing { box-shadow: var(--glow-accent); }
+@media (pointer: coarse) {
+  .drum-step { min-width: var(--touch-target); min-height: var(--touch-target); }
+}

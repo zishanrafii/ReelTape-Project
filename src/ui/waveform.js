@@ -2,14 +2,16 @@
 // waveform rendered from a decoded AudioBuffer (used in the timeline clips
 // and take manager thumbnails).
 import { getPeaksCached, paintWaveformOffscreen } from '../workers/waveformClient.js';
+import { getThemeColors } from './ds/themeColors.js';
 
 export function drawLiveWaveform(canvas, waveformBytes, { active } = {}) {
   const ctx = canvas.getContext('2d');
   const w = canvas.width, h = canvas.height;
-  ctx.fillStyle = '#0F0D0A';
+  const colors = getThemeColors();          // design tokens, theme-aware, cached
+  ctx.fillStyle = colors.bg;
   ctx.fillRect(0, 0, w, h);
   ctx.lineWidth = 2 * (window.devicePixelRatio || 1);
-  ctx.strokeStyle = active ? '#E8A33D' : '#3E7C7C';
+  ctx.strokeStyle = active ? colors.line : colors.lineIdle;
   ctx.beginPath();
   const slice = w / waveformBytes.length;
   let x = 0;

@@ -41,9 +41,21 @@ function scheduleADSR(gainParam, t0, { attack = 0.005, decay = 0.08, sustain = 0
   gainParam.exponentialRampToValueAtTime(Math.max(peak, 0.0001), t0 + Math.max(attack, 0.001));
   gainParam.exponentialRampToValueAtTime(Math.max(peak * sustain, 0.0001), t0 + attack + Math.max(decay, 0.001));
   return function releaseAt(tRelease) {
-    const heldTime = Math.max(tRelease, t0 + attack + decay);
+    const attackTime = Math.max(attack, 0.001);
+    const decayTime = Math.max(decay, 0.001);
+    const heldTime = Math.max(tRelease, t0);
+    const elapsed = heldTime - t0;
+    let level = 0.0001;
+    if (elapsed < attackTime) {
+      level = 0.0001 * Math.pow(Math.max(peak, 0.0001) / 0.0001, Math.max(0, elapsed) / attackTime);
+    } else if (elapsed < attackTime + decayTime) {
+      const progress = (elapsed - attackTime) / decayTime;
+      level = Math.max(0.0001, peak * Math.pow(Math.max(sustain, 0.0001), progress));
+    } else {
+      level = Math.max(0.0001, peak * sustain);
+    }
     gainParam.cancelScheduledValues(heldTime);
-    gainParam.setValueAtTime(gainParam.value, heldTime);
+    gainParam.setValueAtTime(level, heldTime);
     gainParam.exponentialRampToValueAtTime(0.0001, heldTime + Math.max(release, 0.01));
     return heldTime + Math.max(release, 0.01) + 0.05;
   };
@@ -90,7 +102,7 @@ function makeOscVoice(ctx, dest, note, velocity, {
     if (stopped) return;
     stopped = true;
     oscs.forEach((o) => { try { o.stop(t + 0.05); } catch (e) { /* already stopped */ } });
-    setTimeout(() => { oscs.forEach((o) => o.disconnect()); vGain.disconnect(); filter.disconnect(); }, Math.max(0, (t - ctx.currentTime) + 200) * 1000);
+    setTimeout(() => { oscs.forEach((o) => o.disconnect()); vGain.disconnect(); filter.disconnect(); }, Math.max(0, (t - ctx.currentTime) + 0.2) * 1000);
   }
 
   const voice = new Voice({
@@ -171,7 +183,7 @@ function makePluckVoice(ctx, dest, note, velocity, { damping = 0.5, brightness =
     outGain.gain.cancelScheduledValues(t);
     outGain.gain.setValueAtTime(Math.max(outGain.gain.value, 0.0001), t);
     outGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
-    setTimeout(() => { try { src.disconnect(); delay.disconnect(); feedback.disconnect(); damp.disconnect(); limiter.disconnect(); outGain.disconnect(); } catch (e) {} }, ((t - ctx.currentTime) + 400) * 1000);
+    setTimeout(() => { try { src.disconnect(); delay.disconnect(); feedback.disconnect(); damp.disconnect(); limiter.disconnect(); outGain.disconnect(); } catch (e) {} }, ((t - ctx.currentTime) + 0.4) * 1000);
   }
   return new Voice({
     stopNow: () => stopAt(ctx.currentTime),
@@ -198,13 +210,18 @@ export const INSTRUMENT_PRESETS = {
             envelope: opts.envelope || { attack: 0.005, decay: 0.12, sustain: 0.65, release: 0.25 },
             filterHz: opts.filterHz ?? 3500, detuneVoices: 1, gainTrim: 0.5, atTime
           });
-          active.set(note, v);
+          if (!active.has(note)) active.set(note, []);
+          active.get(note).push(v);
         },
         noteOff(note, tRelease) {
-          const v = active.get(note);
-          if (v) { v.release(tRelease ?? ctx.currentTime); active.delete(note); }
+          const voices = active.get(note);
+          // MIDI note-off releases one matching voice (FIFO), preserving
+          // repeated same-pitch notes that overlap in time.
+          const v = voices && voices.shift();
+          if (v) v.release(tRelease ?? ctx.currentTime);
+          if (voices && voices.length === 0) active.delete(note);
         },
-        allNotesOff() { active.forEach((v) => v.stopNow()); active.clear(); }
+        allNotesOff() { active.forEach((voices) => voices.forEach((v) => v.stopNow())); active.clear(); }
       };
     }
   },
@@ -219,13 +236,18 @@ export const INSTRUMENT_PRESETS = {
             envelope: { attack: 0.005, decay: 0.15, sustain: 0.85, release: 0.18 },
             filterHz: 900, filterQ: 1.1, detuneVoices: 1, gainTrim: 0.8, atTime
           });
-          active.set(note, v);
+          if (!active.has(note)) active.set(note, []);
+          active.get(note).push(v);
         },
         noteOff(note, tRelease) {
-          const v = active.get(note);
-          if (v) { v.release(tRelease ?? ctx.currentTime); active.delete(note); }
+          const voices = active.get(note);
+          // MIDI note-off releases one matching voice (FIFO), preserving
+          // repeated same-pitch notes that overlap in time.
+          const v = voices && voices.shift();
+          if (v) v.release(tRelease ?? ctx.currentTime);
+          if (voices && voices.length === 0) active.delete(note);
         },
-        allNotesOff() { active.forEach((v) => v.stopNow()); active.clear(); }
+        allNotesOff() { active.forEach((voices) => voices.forEach((v) => v.stopNow())); active.clear(); }
       };
     }
   },
@@ -236,13 +258,18 @@ export const INSTRUMENT_PRESETS = {
       return {
         noteOn(note, velocity = 0.9, atTime = null) {
           const v = makePluckVoice(ctx, dest, note, velocity, { damping: 0.45, brightness: 0.55, atTime });
-          active.set(note, v);
+          if (!active.has(note)) active.set(note, []);
+          active.get(note).push(v);
         },
         noteOff(note, tRelease) {
-          const v = active.get(note);
-          if (v) { v.release(tRelease ?? ctx.currentTime); active.delete(note); }
+          const voices = active.get(note);
+          // MIDI note-off releases one matching voice (FIFO), preserving
+          // repeated same-pitch notes that overlap in time.
+          const v = voices && voices.shift();
+          if (v) v.release(tRelease ?? ctx.currentTime);
+          if (voices && voices.length === 0) active.delete(note);
         },
-        allNotesOff() { active.forEach((v) => v.stopNow()); active.clear(); }
+        allNotesOff() { active.forEach((voices) => voices.forEach((v) => v.stopNow())); active.clear(); }
       };
     }
   },
@@ -257,13 +284,18 @@ export const INSTRUMENT_PRESETS = {
             envelope: { attack: 0.35, decay: 0.3, sustain: 0.8, release: 0.9 },
             filterHz: 2200, filterQ: 0.5, detuneVoices: 5, detuneCents: 10, gainTrim: 0.32, atTime
           });
-          active.set(note, v);
+          if (!active.has(note)) active.set(note, []);
+          active.get(note).push(v);
         },
         noteOff(note, tRelease) {
-          const v = active.get(note);
-          if (v) { v.release(tRelease ?? ctx.currentTime); active.delete(note); }
+          const voices = active.get(note);
+          // MIDI note-off releases one matching voice (FIFO), preserving
+          // repeated same-pitch notes that overlap in time.
+          const v = voices && voices.shift();
+          if (v) v.release(tRelease ?? ctx.currentTime);
+          if (voices && voices.length === 0) active.delete(note);
         },
-        allNotesOff() { active.forEach((v) => v.stopNow()); active.clear(); }
+        allNotesOff() { active.forEach((voices) => voices.forEach((v) => v.stopNow())); active.clear(); }
       };
     }
   }

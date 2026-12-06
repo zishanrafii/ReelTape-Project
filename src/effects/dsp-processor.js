@@ -86,3 +86,75 @@ class BitcrusherProcessor extends AudioWorkletProcessor {
   }
 }
 registerProcessor('bitcrusher-processor', BitcrusherProcessor);
+
+class ExpanderProcessor extends AudioWorkletProcessor {
+  static get parameterDescriptors() {
+    return [
+      { name: 'thresholdDb', defaultValue: -42, minValue: -100, maxValue: 0 },
+      { name: 'ratio', defaultValue: 2, minValue: 1, maxValue: 10 },
+      { name: 'attack', defaultValue: 0.008, minValue: 0.0005, maxValue: 0.5 },
+      { name: 'release', defaultValue: 0.18, minValue: 0.005, maxValue: 2 },
+      { name: 'rangeDb', defaultValue: 36, minValue: 0, maxValue: 60 }
+    ];
+  }
+  constructor() { super(); this._env = 0; this._gain = 1; }
+  process(inputs, outputs, p) {
+    const input = inputs[0]; const output = outputs[0];
+    if (!input?.length) return true;
+    const threshold = Math.pow(10, p.thresholdDb[0] / 20);
+    const attack = Math.exp(-1 / (sampleRate * Math.max(0.0005, p.attack[0])));
+    const release = Math.exp(-1 / (sampleRate * Math.max(0.005, p.release[0])));
+    const ratio = Math.max(1, p.ratio[0]); const range = Math.pow(10, -p.rangeDb[0] / 20);
+    for (let ch = 0; ch < output.length; ch++) {
+      const src = input[Math.min(ch, input.length - 1)]; const dst = output[ch];
+      for (let i = 0; i < dst.length; i++) {
+        const level = Math.abs(src[i]);
+        this._env = level > this._env ? attack * this._env + (1 - attack) * level : release * this._env + (1 - release) * level;
+        const over = Math.max(0, 20 * Math.log10(Math.max(this._env, 1e-8) / Math.max(threshold, 1e-8)));
+        const attenuationDb = Math.min(p.rangeDb[0], Math.max(0, -over * (ratio - 1)));
+        const target = this._env >= threshold ? 1 : Math.max(range, Math.pow(10, -attenuationDb / 20));
+        this._gain += (target - this._gain) * 0.04;
+        dst[i] = src[i] * this._gain;
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('expander-processor', ExpanderProcessor);
+
+class SidechainCompressorProcessor extends AudioWorkletProcessor {
+  static get parameterDescriptors() {
+    return [
+      { name: 'thresholdDb', defaultValue: -24, minValue: -80, maxValue: 0 },
+      { name: 'ratio', defaultValue: 6, minValue: 1, maxValue: 20 },
+      { name: 'attack', defaultValue: 0.003, minValue: 0.0005, maxValue: 0.5 },
+      { name: 'release', defaultValue: 0.18, minValue: 0.005, maxValue: 2 },
+      { name: 'makeupDb', defaultValue: 0, minValue: 0, maxValue: 24 }
+    ];
+  }
+  constructor() { super(); this._env = 0; this._gain = 1; }
+  process(inputs, outputs, p) {
+    const main = inputs[0]; const key = inputs[1]; const output = outputs[0];
+    if (!main?.length) return true;
+    const keyConnected = !!key?.length && key.some((channel) => channel.length > 0);
+    const thresholdDb = p.thresholdDb[0];
+    const attack = Math.exp(-1 / (sampleRate * Math.max(0.0005, p.attack[0])));
+    const release = Math.exp(-1 / (sampleRate * Math.max(0.005, p.release[0])));
+    const ratio = Math.max(1, p.ratio[0]); const makeup = Math.pow(10, p.makeupDb[0] / 20);
+    for (let ch = 0; ch < output.length; ch++) {
+      const src = main[Math.min(ch, main.length - 1)]; const dst = output[ch];
+      const keyCh = keyConnected ? key[Math.min(ch, key.length - 1)] : null;
+      for (let i = 0; i < dst.length; i++) {
+        const detector = keyCh ? Math.abs(keyCh[i] || 0) : Math.abs(src[i]);
+        this._env = detector > this._env ? attack * this._env + (1 - attack) * detector : release * this._env + (1 - release) * detector;
+        const levelDb = 20 * Math.log10(Math.max(this._env, 1e-8));
+        const reductionDb = levelDb > thresholdDb ? (levelDb - thresholdDb) * (1 - 1 / ratio) : 0;
+        const target = Math.pow(10, -reductionDb / 20);
+        this._gain += (target - this._gain) * 0.08;
+        dst[i] = src[i] * this._gain * makeup;
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('sidechain-compressor-processor', SidechainCompressorProcessor);

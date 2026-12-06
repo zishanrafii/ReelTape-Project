@@ -67,11 +67,11 @@ export const AI_PLACEHOLDERS = {
   stemSeparation: {
     label: 'Stem Separation',
     category: 'Separation',
-    description: 'Splits a full mix into stems (vocals, drums, bass, other).',
+    description: 'Separates a full mix into vocal, drums, bass, piano, guitar and other stems when a compatible trained source-separation model is installed.',
     status: 'placeholder',
     input: 'AudioBuffer (full mix)',
-    output: '{ vocals: AudioBuffer, drums: AudioBuffer, bass: AudioBuffer, other: AudioBuffer }',
-    requiresModel: { format: 'ONNX or TensorFlow.js', note: 'A source-separation model such as Spleeter or Demucs, converted to ONNX/TFJS.' }
+    output: '{ vocals: AudioBuffer, drums: AudioBuffer, bass: AudioBuffer, piano: AudioBuffer, guitar: AudioBuffer, other: AudioBuffer }',
+    requiresModel: { format: 'ONNX or TensorFlow.js', note: 'A multi-source model such as Demucs (or compatible Spleeter variant) converted to ONNX/TFJS, with validated model weights and licensing. Piano/guitar outputs depend on the chosen model\'s trained stem set; unsupported stems must not be fabricated.' }
   },
   vocalIsolation: {
     label: 'Vocal Isolation',

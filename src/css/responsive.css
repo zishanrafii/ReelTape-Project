@@ -1,12 +1,17 @@
-/* Mobile-first base is in layout.css/components.css. Scale up from there. */
+/* ==========================================================================
+   responsive.css — breakpoint rules. Breakpoints (documented in tokens.css):
+     mobile  <= 480px · compact/tablet <= 900px · desktop > 900px
+   Touch sizing now lives in primitives.css (@media (pointer: coarse)).
+   Phase 6 final mobile polish is layered in phase6-mobile-polish.css after all feature styles.
+   ========================================================================== */
 
 @media (min-width: 640px) {
   .grid-2-sm { grid-template-columns: 1fr 1fr; }
-  header.app-header h1 { font-size: 30px; }
+  header.app-header h1 { font-size: var(--text-display-size); }
 }
 
 @media (min-width: 900px) {
-  .app-shell { padding: 0 8px; }
+  .app-shell { padding: 0 var(--space-8); }
   .grid-3 { grid-template-columns: repeat(3, 1fr); }
 }
 
@@ -14,13 +19,6 @@
   .grid-2 { grid-template-columns: 1fr; }
   .grid-3 { grid-template-columns: 1fr 1fr; }
   .channel-strip { width: 78px; }
-  header.app-header h1 { font-size: 20px; }
   .vu-meter { width: 96px; height: 60px; }
-}
-
-/* Touch-friendly targets on coarse pointers (phones/tablets) */
-@media (pointer: coarse) {
-  button { padding: 10px 14px; }
-  button.icon-btn { width: 46px; height: 46px; }
-  input[type="range"]::-webkit-slider-thumb { width: 20px; height: 20px; }
+  .toast-region { bottom: calc(96px + env(safe-area-inset-bottom)); }
 }

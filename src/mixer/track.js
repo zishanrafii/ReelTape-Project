@@ -10,6 +10,7 @@ export class Track {
   constructor({ name, buffer, color, laneId } = {}) {
     this.id = makeId('track');
     this.name = name || 'Take';
+    this.stemCategory = 'other'; // User-assigned export classification: instrument | vocal | other
     this.buffer = buffer || null; // AudioBuffer
     this.color = color || '#E8A33D';
     this.offsetSec = 0;
@@ -34,8 +35,12 @@ export class Track {
     this.outputGain = 1;  // post-fader trim (after pan, before bus/master)
     this.busId = null;    // group bus this track's main signal routes to; null = master
     this.sends = {};      // { [auxBusId]: level 0..1 } — FX sends, post-fader
+    // Send tap position is stored separately so older projects that only
+    // contain numeric `sends` keep their historical post-fader behaviour.
+    this.sendModes = {};  // { [auxBusId]: 'pre' | 'post' }
     this.volumeAutomation = new AutomationLane('volume');
     this.panAutomation = new AutomationLane('pan');
+    this.effectAutomation = {}; // { 'insertId:param': serialized AutomationLane }
     // Phase 3: insert effects chain — plain descriptors {type, params,
     // bypassed}, not live audio nodes (those are rebuilt by Mixer each
     // playback/render pass from these descriptors).
@@ -73,14 +78,15 @@ export class Track {
 
   toJSON() {
     return {
-      id: this.id, name: this.name, color: this.color, laneId: this.laneId,
+      id: this.id, name: this.name, stemCategory: this.stemCategory, color: this.color, laneId: this.laneId,
       offsetSec: this.offsetSec, trimStart: this.trimStart, trimEnd: this.trimEnd,
       gain: this.gain, pan: this.pan, muted: this.muted, solo: this.solo,
       fadeIn: this.fadeIn, fadeOut: this.fadeOut,
       inputGain: this.inputGain, outputGain: this.outputGain,
-      busId: this.busId, sends: this.sends, inserts: this.inserts,
+      busId: this.busId, sends: this.sends, sendModes: this.sendModes, inserts: this.inserts,
       volumeAutomation: this.volumeAutomation.toJSON(),
-      panAutomation: this.panAutomation.toJSON()
+      panAutomation: this.panAutomation.toJSON(),
+      effectAutomation: Object.fromEntries(Object.entries(this.effectAutomation || {}).map(([key, lane]) => [key, lane.toJSON ? lane.toJSON() : lane]))
     };
   }
 
@@ -89,7 +95,15 @@ export class Track {
   // (valueAt/scheduleOnParam/etc). Call this right after that Object.assign
   // when loading a saved project to turn them back into real instances.
   restoreAutomation() {
+    if (!['instrument', 'vocal', 'other'].includes(this.stemCategory)) this.stemCategory = 'other';
     if (!Array.isArray(this.inserts)) this.inserts = [];
+    if (!this.effectAutomation || typeof this.effectAutomation !== 'object' || Array.isArray(this.effectAutomation)) this.effectAutomation = {};
+    for (const [key, lane] of Object.entries(this.effectAutomation)) if (!(lane instanceof AutomationLane)) this.effectAutomation[key] = AutomationLane.fromJSON(lane);
+    if (!this.sends || typeof this.sends !== 'object' || Array.isArray(this.sends)) this.sends = {};
+    if (!this.sendModes || typeof this.sendModes !== 'object' || Array.isArray(this.sendModes)) this.sendModes = {};
+    for (const busId of Object.keys(this.sends)) {
+      if (this.sendModes[busId] !== 'pre' && this.sendModes[busId] !== 'post') this.sendModes[busId] = 'post';
+    }
     if (this.volumeAutomation && !(this.volumeAutomation instanceof AutomationLane)) {
       this.volumeAutomation = AutomationLane.fromJSON(this.volumeAutomation);
     }

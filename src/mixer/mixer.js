@@ -2,6 +2,13 @@ import { Track } from './track.js';
 import { Bus } from './bus.js';
 import { ChannelMeter } from './meter.js';
 import { buildEffectChain } from '../effects/index.js';
+import { getAudioLatencyInfo, estimateSessionLoad, analyzeBufferClipping } from './reliability.js';
+
+// Keep send-mode interpretation in one place so live playback and offline
+// rendering cannot drift. Unknown/legacy values intentionally mean post-fader.
+export function resolveSendMode(track, busId) {
+  return track?.sendModes?.[busId] === 'pre' ? 'pre' : 'post';
+}
 
 // Mixer owns the list of Tracks and Buses and drives synchronized playback
 // of all of them against the shared AudioContext, plus offline mixdown
@@ -37,6 +44,24 @@ export class Mixer {
     this._trackMeters = new Map(); // trackId -> meter (live while playing)
     this._playStartedAtCtxTime = 0;
     this._playStartedAtTimelineSec = 0;
+    // Phase 3 (Task 4): called as (skippedEffects, phase) when an insert effect could not be built
+    // (plugin disabled/missing/failing) and was skipped, phase = 'play' | 'render'. The app uses it
+    // to warn the user. Descriptors are never modified, so nothing is lost from the project.
+    this.onEffectsSkipped = null;
+    this.onRoutingIssues = null;
+    this._skipBuf = [];
+  }
+
+  _collectSkipped(buf, kind, owner, chain) {
+    (chain.skipped || []).forEach((s) => buf.push({
+      ...s, ownerKind: kind, ownerId: owner.id, ownerName: owner.name || (kind === 'bus' ? 'Bus' : 'Track')
+    }));
+  }
+
+  _reportSkipped(buf, phase) {
+    if (!buf.length) return;
+    if (typeof this.onEffectsSkipped !== 'function') { console.warn('Effects skipped (no listener):', buf); return; }
+    try { this.onEffectsSkipped(buf, phase); } catch (e) { console.error('onEffectsSkipped listener failed', e); }
   }
 
   // ---------- Tracks ----------
@@ -72,11 +97,62 @@ export class Mixer {
     this.tracks.forEach((t) => {
       if (t.busId === id) t.busId = null;
       if (t.sends[id] != null) delete t.sends[id];
+      if (t.sendModes?.[id] != null) delete t.sendModes[id];
     });
   }
 
   getBus(id) {
     return this.buses.find((b) => b.id === id);
+  }
+
+  // Validate the supported routing topology. Tracks may feed one group bus
+  // or Master, and may send only to aux buses. Buses feed Master only, so
+  // bus-to-bus cycles/feedback are not representable in this engine.
+  validateRouting() {
+    const issues = [];
+    const busIds = new Set();
+    this.buses.forEach((bus) => {
+      if (busIds.has(bus.id)) issues.push({ code: 'duplicate-bus-id', busId: bus.id });
+      busIds.add(bus.id);
+      if (bus.type !== 'group' && bus.type !== 'aux') issues.push({ code: 'unsupported-bus-type', busId: bus.id, type: bus.type });
+    });
+    this.tracks.forEach((track) => {
+      if (track.busId) {
+        const target = this.getBus(track.busId);
+        if (!target) issues.push({ code: 'missing-group-bus', trackId: track.id, busId: track.busId });
+        else if (target.type !== 'group') issues.push({ code: 'track-route-not-group', trackId: track.id, busId: track.busId });
+      }
+      Object.keys(track.sends || {}).forEach((busId) => {
+        const target = this.getBus(busId);
+        if (!target) issues.push({ code: 'missing-aux-bus', trackId: track.id, busId });
+        else if (target.type !== 'aux') issues.push({ code: 'send-target-not-aux', trackId: track.id, busId });
+      });
+    });
+    return { valid: issues.length === 0, issues, topology: 'track-to-group/master; track-send-to-aux; buses-to-master' };
+  }
+
+  // Remove stale/unsupported references from legacy or externally edited data.
+  repairRouting() {
+    const before = this.validateRouting();
+    const seenBusIds = new Set();
+    this.buses = this.buses.filter((bus) => {
+      if (seenBusIds.has(bus.id)) return false;
+      seenBusIds.add(bus.id);
+      return true;
+    });
+    this.tracks.forEach((track) => {
+      const route = track.busId && this.getBus(track.busId);
+      if (!route || route.type !== 'group') track.busId = null;
+      Object.keys(track.sends || {}).forEach((busId) => {
+        const target = this.getBus(busId);
+        if (!target || target.type !== 'aux') { delete track.sends[busId]; delete track.sendModes?.[busId]; }
+      });
+    });
+    const result = { before, after: this.validateRouting() };
+    if (before.issues.length && typeof this.onRoutingIssues === 'function') {
+      try { this.onRoutingIssues(result); } catch (error) { console.error('onRoutingIssues listener failed', error); }
+    }
+    return result;
   }
 
   // ---------- Solo logic ----------
@@ -110,6 +186,7 @@ export class Mixer {
     for (const bus of this.buses) {
       const inputSum = this.ctx.createGain();
       const chain = await buildEffectChain(this.ctx, bus.inserts);
+      this._collectSkipped(this._skipBuf, 'bus', bus, chain);
       const gainNode = this.ctx.createGain();
       const audible = anySolo ? bus.solo : !bus.muted;
       gainNode.gain.value = audible ? bus.gainValue : 0;
@@ -132,15 +209,38 @@ export class Mixer {
     return entry ? entry.inputSum : this.master;
   }
 
+  _connectTrackSidechains(entries, inputByTrackId) {
+    for (const { track, insertChain } of entries) {
+      (track.inserts || []).forEach((descriptor, index) => {
+        if (descriptor?.type !== 'sidechainCompressor') return;
+        const instance = insertChain.instances[index];
+        if (!instance?.setSidechainSource) return;
+        const source = descriptor.sidechainTrackId && descriptor.sidechainTrackId !== track.id
+          ? inputByTrackId.get(descriptor.sidechainTrackId) : null;
+        instance.setSidechainSource(source || null);
+      });
+    }
+  }
+
   async playFrom(timelineSec = 0) {
     this.stop();
     this._playing = true; // reflect "about to play" immediately; graph finishes wiring below
+    this._skipBuf = [];
+    this.repairRouting();
     await this._buildBusGraph();
     const anySoloTrack = this._anySoloTrack();
     const now = this.ctx.currentTime;
     this._playStartedAtCtxTime = now;
     this._playStartedAtTimelineSec = timelineSec;
+    this._busNodes.forEach((entry, busId) => {
+      const bus = this.getBus(busId);
+      if (!bus) return;
+      const audible = this._anySoloBus() ? bus.solo : !bus.muted;
+      bus.volumeAutomation.scheduleOnParam(entry.gainNode.gain, now, timelineSec, audible ? bus.gainValue : 0);
+    });
 
+    const sidechainEntries = [];
+    const sidechainInputs = new Map();
     for (const track of this.tracks) {
       if (!track.buffer) continue;
       const audible = anySoloTrack ? track.solo : !track.muted;
@@ -157,6 +257,7 @@ export class Mixer {
       inputGainNode.gain.value = track.inputGain;
 
       const insertChain = await buildEffectChain(this.ctx, track.inserts);
+      this._collectSkipped(this._skipBuf, 'track', track, insertChain);
 
       const gainNode = this.ctx.createGain(); // fader, automatable
       const panNode = this.ctx.createStereoPanner(); // automatable
@@ -167,6 +268,8 @@ export class Mixer {
       const meter = new ChannelMeter(this.ctx);
 
       source.connect(inputGainNode);
+      sidechainInputs.set(track.id, inputGainNode);
+      sidechainEntries.push({ track, insertChain });
       if (insertChain.input) {
         inputGainNode.connect(insertChain.input);
         insertChain.output.connect(gainNode);
@@ -178,15 +281,18 @@ export class Mixer {
       panNode.connect(outputGainNode);
       outputGainNode.connect(this._busDestination(track.busId));
 
-      // FX sends: post-fader taps to any number of aux buses.
+      // FX sends can tap either before the channel fader (after inserts) or
+      // after the pan/fader path. Legacy projects default to post-fader.
       const sendNodes = [];
       Object.entries(track.sends || {}).forEach(([busId, level]) => {
         const busEntry = this._busNodes.get(busId);
         if (!busEntry || !level) return;
         const sendGain = this.ctx.createGain();
         sendGain.gain.value = level;
-        panNode.connect(sendGain).connect(busEntry.inputSum);
-        sendNodes.push({ busId, sendGain });
+        const mode = resolveSendMode(track, busId);
+        const preFaderTap = insertChain.output || inputGainNode;
+        (mode === 'pre' ? preFaderTap : panNode).connect(sendGain).connect(busEntry.inputSum);
+        sendNodes.push({ busId, sendGain, mode });
       });
 
       // Automation: schedule real ramps for the remaining playback from
@@ -205,6 +311,8 @@ export class Mixer {
         insertInstances: insertChain.instances
       });
     }
+    this._connectTrackSidechains(sidechainEntries, sidechainInputs);
+    this._reportSkipped(this._skipBuf, 'play');
   }
 
   stop() {
@@ -217,6 +325,19 @@ export class Mixer {
 
   get isPlaying() {
     return this._playing;
+  }
+
+  getLatencyInfo() { return getAudioLatencyInfo(this.ctx); }
+
+  getSessionLoad() { return estimateSessionLoad({ tracks: this.tracks, buses: this.buses }); }
+
+  analyzeTrackClipping(trackId, threshold = 0.999) {
+    const track = this.getTrack(trackId);
+    return track?.buffer ? analyzeBufferClipping(track.buffer, threshold) : null;
+  }
+
+  analyzeMasterClipping(buffer, threshold = 0.999) {
+    return analyzeBufferClipping(buffer, threshold);
   }
 
   currentTimelineSec() {
@@ -239,7 +360,7 @@ export class Mixer {
       const bus = this.getBus(busId);
       if (!bus) return;
       const audible = anySoloBus ? bus.solo : !bus.muted;
-      entry.gainNode.gain.setTargetAtTime(audible ? bus.gainValue : 0, now, 0.01);
+      bus.volumeAutomation.scheduleOnParam(entry.gainNode.gain, now, nowTimelineSec, audible ? bus.gainValue : 0);
     });
 
     this._activeSources.forEach(({ track, gainNode, panNode, inputGainNode, outputGainNode, sendNodes }) => {
@@ -279,6 +400,7 @@ export class Mixer {
     if (duration <= 0) return null;
     const sampleRate = this.ctx.sampleRate;
     const offlineCtx = new OfflineAudioContext(2, Math.ceil(duration * sampleRate) + 1, sampleRate);
+    this.repairRouting();
     const anySoloTrack = this._anySoloTrack();
     const anySoloBus = this._anySoloBus();
 
@@ -286,18 +408,23 @@ export class Mixer {
     offlineMaster.connect(offlineCtx.destination);
 
     const busChannels = new Map();
+    const skippedBuf = [];
     for (const bus of this.buses) {
       const inputSum = offlineCtx.createGain();
       const chain = await buildEffectChain(offlineCtx, bus.inserts);
+      this._collectSkipped(skippedBuf, 'bus', bus, chain);
       const gainNode = offlineCtx.createGain();
       const audible = anySoloBus ? bus.solo : !bus.muted;
       gainNode.gain.value = audible ? bus.gainValue : 0;
+      bus.volumeAutomation.scheduleOnParam(gainNode.gain, 0, 0, audible ? bus.gainValue : 0);
       if (chain.input) { inputSum.connect(chain.input); chain.output.connect(gainNode); }
       else inputSum.connect(gainNode);
       gainNode.connect(offlineMaster);
       busChannels.set(bus.id, inputSum);
     }
     const destFor = (busId) => busChannels.get(busId) || offlineMaster;
+    const sidechainEntries = [];
+    const sidechainInputs = new Map();
 
     for (const track of this.tracks) {
       if (!track.buffer) continue;
@@ -312,12 +439,15 @@ export class Mixer {
       const inputGainNode = offlineCtx.createGain();
       inputGainNode.gain.value = track.inputGain;
       const insertChain = await buildEffectChain(offlineCtx, track.inserts);
+      this._collectSkipped(skippedBuf, 'track', track, insertChain);
       const gainNode = offlineCtx.createGain();
       const panNode = offlineCtx.createStereoPanner();
       const outputGainNode = offlineCtx.createGain();
       outputGainNode.gain.value = track.outputGain;
 
       source.connect(inputGainNode);
+      sidechainInputs.set(track.id, inputGainNode);
+      sidechainEntries.push({ track, insertChain });
       if (insertChain.input) { inputGainNode.connect(insertChain.input); insertChain.output.connect(gainNode); }
       else inputGainNode.connect(gainNode);
       gainNode.connect(panNode).connect(outputGainNode);
@@ -328,7 +458,9 @@ export class Mixer {
         if (!busInput || !level) return;
         const sendGain = offlineCtx.createGain();
         sendGain.gain.value = level;
-        panNode.connect(sendGain).connect(busInput);
+        const mode = resolveSendMode(track, busId);
+        const preFaderTap = insertChain.output || inputGainNode;
+        (mode === 'pre' ? preFaderTap : panNode).connect(sendGain).connect(busInput);
       });
 
       // Offline context time == absolute timeline seconds here (everything
@@ -339,6 +471,18 @@ export class Mixer {
       source.start(track.offsetSec);
     }
 
-    return offlineCtx.startRendering();
+    this._connectTrackSidechains(sidechainEntries, sidechainInputs);
+    this._reportSkipped(skippedBuf, 'render');
+    const rendered = await offlineCtx.startRendering();
+    const canAnalyzeRenderedAudio = rendered && Number.isInteger(rendered.numberOfChannels) && Number.isInteger(rendered.length) && typeof rendered.getChannelData === 'function' && rendered.length > 0;
+    this.lastRenderDiagnostics = {
+      clipping: canAnalyzeRenderedAudio ? analyzeBufferClipping(rendered) : null,
+      clippingAnalysisAvailable: canAnalyzeRenderedAudio,
+      sessionLoad: this.getSessionLoad(),
+      sampleRate: rendered.sampleRate,
+      length: rendered.length,
+      channels: rendered.numberOfChannels
+    };
+    return rendered;
   }
 }

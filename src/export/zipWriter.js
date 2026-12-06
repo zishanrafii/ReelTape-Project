@@ -7,25 +7,13 @@
 // this encoder small and fully correct rather than shipping a partial/
 // buggy inflate implementation.
 
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) {
-      c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
-    }
-    table[n] = c >>> 0;
-  }
-  return table;
-})();
+import { crc32, crc32Blob } from '../storage/crc32.js';
 
-function crc32(bytes) {
-  let crc = 0xFFFFFFFF;
-  for (let i = 0; i < bytes.length; i++) {
-    crc = CRC_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
-  }
-  return (crc ^ 0xFFFFFFFF) >>> 0;
+const ZIP_MAX = 0xFFFFFFFF;
+export class ZipLimitError extends Error {
+  constructor(message) { super(message); this.name = 'ZipLimitError'; }
 }
+const tooBig = (what) => new ZipLimitError(`${what} is over 4 GB, which the .rtzip/ZIP format ReelTape writes cannot hold (ZIP64 is not supported). Remove or shorten some audio, or export fewer projects at once.`);
 
 // DOS date/time packing (ZIP spec section 4.4.6).
 function dosDateTime(date = new Date()) {
@@ -71,6 +59,7 @@ export class ZipWriter {
     local.setUint16(28, 0, true);           // extra field length
 
     const offset = this._offset;
+    if (offset + 30 + nameBytes.length + bytes.length > ZIP_MAX) throw tooBig(`The archive (at "${name}")`);
     this._chunks.push(new Uint8Array(local.buffer), nameBytes, bytes);
     this._offset += 30 + nameBytes.length + bytes.length;
 
@@ -78,7 +67,36 @@ export class ZipWriter {
     return this;
   }
 
+  // Adds a Blob/File WITHOUT reading it into JS memory: the Blob becomes a part of the final Blob.
+  // `crc32` may be supplied when already known (e.g. stored with a verified audio asset); otherwise
+  // it is computed by streaming the Blob in slices.
+  async addBlob(name, blob, { crc32: knownCrc, date = new Date() } = {}) {
+    const nameBytes = utf8Bytes(name);
+    const size = blob.size;
+    const crc = knownCrc !== undefined ? knownCrc >>> 0 : await crc32Blob(blob);
+    const { time, date: dosDate } = dosDateTime(date);
+    const offset = this._offset;
+    if (size > ZIP_MAX || offset + 30 + nameBytes.length + size > ZIP_MAX) throw tooBig(`"${name}"`);
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    local.setUint16(4, 20, true);
+    local.setUint16(6, 0x0800, true);
+    local.setUint16(8, 0, true);
+    local.setUint16(10, time, true);
+    local.setUint16(12, dosDate, true);
+    local.setUint32(14, crc, true);
+    local.setUint32(18, size, true);
+    local.setUint32(22, size, true);
+    local.setUint16(26, nameBytes.length, true);
+    local.setUint16(28, 0, true);
+    this._chunks.push(new Uint8Array(local.buffer), nameBytes, blob);
+    this._offset += 30 + nameBytes.length + size;
+    this._entries.push({ nameBytes, size, crc, time, date: dosDate, offset });
+    return this;
+  }
+
   toBlob(mimeType = 'application/zip') {
+    if (this._entries.length > 0xFFFE) throw tooBig('The number of files');
     const centralChunks = [];
     let centralSize = 0;
     for (const e of this._entries) {

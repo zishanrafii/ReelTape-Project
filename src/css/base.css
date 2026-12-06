@@ -1,0 +1,78 @@
+/* ==========================================================================
+   base.css — reset, typography roles, focus system, accessibility utilities
+   Reads only tokens (tokens.css / variables.css).
+   ========================================================================== */
+*, *::before, *::after { box-sizing: border-box; }
+* { margin: 0; padding: 0; }
+html, body { height: 100%; }
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  background: radial-gradient(1200px 800px at 50% -10%, color-mix(in srgb, var(--surface-elevated) 70%, transparent), var(--surface-app) 60%);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: var(--text-body-size);
+  line-height: var(--text-body-lh);
+  min-height: 100vh;
+  padding: var(--space-16) var(--gutter) calc(100px + env(safe-area-inset-bottom));
+  -webkit-font-smoothing: antialiased;
+  transition: background var(--motion-normal) var(--ease-standard), color var(--motion-normal) var(--ease-standard);
+}
+
+/* ---- typography roles (use these classes or the --text-* tokens) ---- */
+.display-font { font-family: var(--font-display); }
+.mono { font-family: var(--font-mono); }
+.t-display  { font: var(--text-display-weight) var(--text-display-size)/var(--text-display-lh) var(--font-display); letter-spacing: var(--text-display-ls); }
+.t-title    { font: var(--text-title-weight) var(--text-title-size)/var(--text-title-lh) var(--font-display); letter-spacing: var(--text-title-ls); }
+.t-section  { font: var(--text-section-weight) var(--text-section-size)/var(--text-section-lh) var(--font-display); }
+.t-panel    { font: var(--text-panel-weight) var(--text-panel-size)/var(--text-panel-lh) var(--font-display); letter-spacing: var(--text-panel-ls); }
+.t-body     { font: var(--text-body-weight) var(--text-body-size)/var(--text-body-lh) var(--font-body); }
+.t-compact  { font: var(--text-compact-weight) var(--text-compact-size)/var(--text-compact-lh) var(--font-body); }
+.t-caption  { font: var(--text-caption-weight) var(--text-caption-size)/var(--text-caption-lh) var(--font-body); letter-spacing: var(--text-caption-ls); color: var(--text-secondary); }
+.t-meta     { font: var(--text-meta-weight) var(--text-meta-size)/var(--text-meta-lh) var(--font-mono); letter-spacing: var(--text-meta-ls); text-transform: uppercase; color: var(--text-muted); }
+.t-value    { font: var(--text-value-weight) var(--text-value-size)/var(--text-value-lh) var(--font-mono); font-variant-numeric: tabular-nums; }
+.t-timecode { font: var(--text-timecode-weight) var(--text-timecode-size)/var(--text-timecode-lh) var(--font-mono); font-variant-numeric: tabular-nums; }
+.text-secondary { color: var(--text-secondary); }
+.text-muted { color: var(--text-muted); }
+
+/* ---- FOCUS SYSTEM ----
+   One visible, theme-aware ring for every interactive element, shown for
+   keyboard focus (:focus-visible) and never for mouse clicks. We never remove
+   an outline without providing this replacement. */
+:where(a, button, input, select, textarea, summary, [tabindex], [role="tab"], [role="button"], [role="switch"], [role="menuitem"], [role="option"]):focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+:where(input[type="range"]):focus-visible { outline-offset: 4px; }
+/* inside overflow-clipped rows (tabs, transport) the ring is drawn inward so it is not cut off */
+.tabs :where(button):focus-visible, .transport-inner :where(button):focus-visible { outline-offset: -2px; }
+canvas:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring-color); outline-offset: -2px; }
+
+/* ---- accessibility utilities ---- */
+.sr-only {
+  position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+[hidden] { display: none !important; }
+.skip-link {
+  position: absolute; left: var(--space-8); top: -48px; z-index: var(--z-toast);
+  background: var(--accent); color: var(--accent-fg); padding: var(--space-8) var(--space-12);
+  border-radius: var(--radius-md); font-weight: 600; text-decoration: none;
+}
+.skip-link:focus { top: var(--space-8); }
+
+/* ---- reduced motion: remove non-essential animation entirely ---- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---- forced colors (Windows high contrast): keep boundaries and focus visible ---- */
+@media (forced-colors: active) {
+  button, select, input, textarea, .panel, .tabs button.active { border: 1px solid ButtonText; }
+  :where(button, input, select, textarea, [tabindex]):focus-visible { outline: 2px solid Highlight; }
+}

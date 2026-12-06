@@ -19,6 +19,7 @@
 //    as a recorded take.
 
 import { createInstrument } from './instruments.js';
+import { processMidiNotes } from '../plugins/typeRegistry.js';
 
 export class MidiRecorder {
   constructor() {
@@ -26,7 +27,7 @@ export class MidiRecorder {
     this.clip = null;
     this.startTime = 0;
     this.bpm = 100;
-    this._open = new Map(); // pitch -> startBeat, for turning noteOn/noteOff pairs into notes
+    this._open = new Map(); // pitch -> FIFO queue; repeated same-pitch notes may overlap
   }
 
   arm(clip, bpm) {
@@ -46,16 +47,18 @@ export class MidiRecorder {
 
   noteOn(pitch, velocity) {
     if (!this.armed || !this.clip) return;
-    this._open.set(pitch, { startBeat: this._beatsNow(), velocity });
+    if (!this._open.has(pitch)) this._open.set(pitch, []);
+    this._open.get(pitch).push({ startBeat: this._beatsNow(), velocity });
   }
 
   noteOff(pitch) {
     if (!this.armed || !this.clip) return;
-    const open = this._open.get(pitch);
+    const queue = this._open.get(pitch);
+    const open = queue && queue.shift();
     if (!open) return;
     const durationBeats = Math.max(0.05, this._beatsNow() - open.startBeat);
     this.clip.addNote({ pitch, velocity: open.velocity, startBeat: open.startBeat, durationBeats });
-    this._open.delete(pitch);
+    if (!queue.length) this._open.delete(pitch);
   }
 }
 
@@ -66,19 +69,22 @@ export class MidiClipPlayer {
     this.dest = dest;
     this.clip = null;
     this.instrument = null;
+    this._processedNotes = [];
     this.bpm = 100;
     this.playing = false;
     this.loop = true;
     this._nextEvents = [];
     this._timer = null;
+    this._noteOffTimers = new Set();
     this._playStartCtxTime = 0;
     this.onPosition = null; // callback(beatPosition) for UI playhead
   }
 
   load(clip, instrumentId) {
     this.clip = clip;
+    this._processedNotes = processMidiNotes(clip.notes, { bpm: this.bpm, clipId: clip.id || null });
     if (this.instrument) this.instrument.allNotesOff?.();
-    this.instrument = createInstrument(instrumentId || clip.instrument, this.ctx, this.dest);
+    this.instrument = createInstrument(instrumentId || clip.instrument, this.ctx, this.dest, clip.metadata?.synthOptions || {});
   }
 
   _secPerBeat() { return 60 / this.bpm; }
@@ -95,7 +101,7 @@ export class MidiClipPlayer {
 
   _scheduleAll() {
     const spb = this._secPerBeat();
-    this.clip.notes.forEach((n) => {
+    this._processedNotes.forEach((n) => {
       const t0 = this._playStartCtxTime + n.startBeat * spb;
       const t1 = t0 + n.durationBeats * spb;
       this.instrument.noteOn(n.pitch, n.velocity, t0);
@@ -104,7 +110,12 @@ export class MidiClipPlayer {
       // delay until t1, the same precision the metronome/step-sequencer
       // already rely on elsewhere in Reeltape.
       const delayMs = Math.max(0, (t1 - this.ctx.currentTime) * 1000);
-      setTimeout(() => { if (this.instrument) this.instrument.noteOff && this.instrument.noteOff(n.pitch, t1); }, delayMs);
+      const instrument = this.instrument;
+      const timer = setTimeout(() => {
+        this._noteOffTimers.delete(timer);
+        if (this.instrument === instrument && instrument.noteOff) instrument.noteOff(n.pitch, t1);
+      }, delayMs);
+      this._noteOffTimers.add(timer);
     });
   }
 
@@ -122,8 +133,10 @@ export class MidiClipPlayer {
 
   stop() {
     this.playing = false;
-    if (this._timer) cancelAnimationFrame(this._timer);
+    if (this._timer && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this._timer);
     this._timer = null;
+    this._noteOffTimers.forEach((timer) => clearTimeout(timer));
+    this._noteOffTimers.clear();
     if (this.instrument) this.instrument.allNotesOff?.();
   }
 }
@@ -150,7 +163,7 @@ export async function bounceClipToBuffer(clip, bpm, { sampleRate = 44100, tailSe
     s.rootNote = samplerRoot ?? 60;
     instrument = s;
   } else {
-    instrument = createInstrument(clip.instrument, offline, dest);
+    instrument = createInstrument(clip.instrument, offline, dest, clip.metadata?.synthOptions || {});
   }
 
   // Schedule every note by delaying the actual noteOn call using
@@ -164,7 +177,7 @@ export async function bounceClipToBuffer(clip, bpm, { sampleRate = 44100, tailSe
   // the graph) — so every noteOn/noteOff below is called with its target
   // time passed EXPLICITLY as the 3rd argument, which instruments.js and
   // sampler.js schedule their envelopes against instead of ctx.currentTime.
-  clip.notes.slice().sort((a, b) => a.startBeat - b.startBeat).forEach((n) => {
+  processMidiNotes(clip.notes, { bpm, clipId: clip.id || null }).sort((a, b) => a.startBeat - b.startBeat).forEach((n) => {
     const t0 = n.startBeat * spb;
     const t1 = t0 + n.durationBeats * spb;
     instrument.noteOn(n.pitch, n.velocity, t0);

@@ -35,12 +35,14 @@ export class ChannelMeter {
     this.analyserL.getFloatTimeDomainData(this._bufL);
     this.analyserR.getFloatTimeDomainData(this._bufR);
     const n = this._bufL.length;
-    let peakL = 0, peakR = 0, sumSqL = 0, sumSqR = 0, cov = 0;
+    let peakL = 0, peakR = 0, sumSqL = 0, sumSqR = 0, cov = 0, clippedSamples = 0;
 
     for (let i = 0; i < n; i++) {
       const l = this._bufL[i], r = this._bufR[i];
       if (Math.abs(l) > peakL) peakL = Math.abs(l);
       if (Math.abs(r) > peakR) peakR = Math.abs(r);
+      if (Math.abs(l) >= 0.999) clippedSamples++;
+      if (Math.abs(r) >= 0.999) clippedSamples++;
       sumSqL += l * l;
       sumSqR += r * r;
       cov += l * r;
@@ -65,7 +67,8 @@ export class ChannelMeter {
       rmsDbL: toDb(rmsL), rmsDbR: toDb(rmsR),
       correlation,          // -1 (out of phase) .. 0 (uncorrelated) .. 1 (mono/in-phase)
       lufsApprox,           // rolling ~3s loudness estimate, in "LU-ish" dB
-      clipping: this._clipLatched
+      clipping: this._clipLatched,
+      clippedSamples
     };
   }
 }

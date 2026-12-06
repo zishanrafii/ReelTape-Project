@@ -7,6 +7,7 @@
 // requires bespoke UI code"). A plugin effect gets that for free.
 import { EFFECT_REGISTRY } from '../../effects/index.js';
 import { createSandboxedWorkletEffect } from '../sandbox/workletSandbox.js';
+import { pluginManager } from '../pluginManager.js';
 
 export const effectPluginAdapter = {
   activate(manifest) {
@@ -17,7 +18,7 @@ export const effectPluginAdapter = {
       pluginId: manifest.id,
       create(ctx) {
         return manifest.worklet
-          ? createSandboxedWorkletEffect(ctx, manifest)
+          ? createSandboxedWorkletEffect(ctx, manifest, (error) => pluginManager.reportRuntimeError(manifest.id, error))
           : manifest.create(ctx);
       }
     };

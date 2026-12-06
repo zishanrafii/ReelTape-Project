@@ -1,12 +1,21 @@
-import { AudioEngine } from './audio/engine.js';
+import { getMeterLoopDelay } from './utils/performance.js';
+import { AudioEngine, MicrophoneError, MIC_STATE } from './audio/engine.js';
+import { escapeHtml } from './utils/escapeHtml.js';
+import { midiClipOptionsHtml } from './midi/clipOptions.js';
+import { registerAudioAsset, invalidateAudioAsset, collectProjectAudioRefs, restoreProjectTracks, describeFailedTracks } from './storage/audioAssets.js';
+import { acquireRecordingStream } from './recording/recordingAccess.js';
+import { serializeMidiState, deserializeMidiState, hasMidiContent, emptyMidiState } from './midi/midiState.js';
 import { FX_PRESETS } from './audio/effects.js';
 import { TakeRecorder } from './recording/recorder.js';
 import { Metronome } from './recording/metronome.js';
 import { punchSplice } from './recording/punch.js';
 import { Mixer } from './mixer/mixer.js';
+import { analyzeLoudness, analyzeSpectrum, renderMasteredBuffer } from './mastering/masteringStudio.js';
+import { audioBufferToWavBlob } from './export/wav.js';
+import { AutomationLane } from './mixer/automation.js';
 import { Track } from './mixer/track.js';
 import { Bus } from './mixer/bus.js';
-import { LyricsDoc, TimestampTagger, WordTimestampTagger } from './lyrics/lyrics.js';
+import { LyricsDoc, TimestampTagger, WordTimestampTagger, sanitizeLyricsState } from './lyrics/lyrics.js';
 import { AutoScroller } from './lyrics/autoscroll.js';
 import { transposeChordLine } from './lyrics/chords.js';
 import { wordProgressForLine, renderKaraokeLineHtml, applyKaraokeProgress } from './lyrics/karaoke.js';
@@ -15,21 +24,38 @@ import { ChordEditor } from './lyrics/chordEditor.js';
 import { applyDetectedChordsToLyrics } from './lyrics/chordDetectionBridge.js';
 import { SingerModeController, enterFullscreen, exitFullscreen, requestWakeLock, releaseWakeLock } from './lyrics/singerMode.js';
 import { EXPORT_FORMATS, exportMixdown, downloadBlob } from './export/exportManager.js';
-import { buildProjectZip, readProjectZip } from './export/projectZip.js';
+import { normalizeReleaseMetadata, applyAudioMetadata } from './export/metadata.js';
+import { getPublishPreset, analyzeExportBuffer, loadPublishHistory, savePublishHistory, appendPublishHistory } from './export/publishing.js';
+import { buildProjectZipAsync, readProjectZip } from './export/projectZip.js';
+import { getStorageReport, collectGarbage, recoverStorage, verifyAllAssets, findAssetOwners } from './storage/audioStore.js';
+import { migrateAllPending, getMigrationStatus } from './storage/migration.js';
 import {
-  saveProject, loadProject, listProjects, deleteProject,
+  saveProject, loadProject, deleteProject, listProjectSummaries, renameProject, duplicateProject,
   setFavorite, saveVersionSnapshot, listVersionsForProject, loadVersion
 } from './storage/projectStore.js';
-import { AutoSaver } from './storage/autosave.js';
+import {
+  validateProjectName, uniqueProjectName, copyName, getTemplate, pickLandingTab, validateProjectRecord, summarizeProject,
+  computeAudioPeaks, computeMidiPeaks, projectDuration, DEFAULT_PROJECT_NAME
+} from './storage/projectSummary.js';
+import { ProjectHub } from './ui/projectHub.js';
+import { confirmDialog, promptDialog } from './ui/ds/dialog.js';
+import { emptyState } from './ui/ds/state.js';
+import { AutoSaver, describeSaveStatus } from './storage/autosave.js';
+import { classifySaveError, audioBytesOf } from './storage/saveErrors.js';
+import { restoreVersionSafely } from './storage/versionRestore.js';
 import { drawLiveWaveform, drawStaticWaveformAsync } from './ui/waveform.js';
 import { updateVuNeedle } from './ui/vuMeter.js';
 import { createChannelMeterUI } from './ui/mixerPro.js';
-import { EFFECT_REGISTRY } from './effects/index.js';
+import { EFFECT_REGISTRY, hasEffectType } from './effects/index.js';
+import { describeSkippedEffects } from './effects/skipMessages.js';
 import { TimelineView } from './ui/timeline.js';
 import { LaneManager } from './timeline/lanes.js';
 import { LoopRegion } from './timeline/loopRegion.js';
 import { installShortcuts, DEFAULT_SHORTCUT_HINTS } from './ui/shortcuts.js';
 import { initTheme, toggleTheme } from './ui/theme.js';
+import { initTooltips } from './ui/ds/tooltip.js';
+import { showToast } from './ui/ds/toast.js';
+import { initTabs } from './ui/ds/tabs.js';
 import { UndoStack } from './ui/undo.js';
 import { estimateBpm, normalizeBuffer, detectSilence } from './utils/dsp.js';
 import { makeId } from './utils/id.js';
@@ -40,11 +66,13 @@ import {
   INSTRUMENT_PRESETS
 } from './midi/index.js';
 import { Sampler } from './midi/sampler.js';
+import { importStandardMidiFile, exportStandardMidiFile } from './midi/standardMidiFile.js';
 import { attachPinchZoom } from './mobile/gestures.js';
 import { FloatingPanel } from './mobile/floatingPanel.js';
 import { initMobileSwipeTabs, bindOrientationClass } from './mobile/mobileNav.js';
 import { initPlugins, pluginManager } from './plugins/index.js';
 import { mountPluginPanel } from './ui/pluginPanel.js';
+import { getCompatibilityReport } from './platform/compatibility.js';
 
 // ---------- Bootstrap ----------
 initTheme();
@@ -83,11 +111,12 @@ let chordEditorOpen = false;
 const undoStack = new UndoStack();
 let selectedTrackId = null;
 let projectId = makeId('project');
-let projectName = 'Untitled Song';
+let projectName = DEFAULT_PROJECT_NAME;
 
 const timeline = { view: null };
 let pendingLaneData = null;
 let pendingLoopData = null;
+let autoSaver = null; // created in the Projects/autosave section; declared early so resetWorkspace can reach it
 
 // ---------- Tabs ----------
 document.querySelectorAll('#tabs button').forEach((btn) => {
@@ -98,15 +127,20 @@ document.querySelectorAll('#tabs button').forEach((btn) => {
     $(`view-${btn.dataset.tab}`).classList.add('active');
     if (btn.dataset.tab === 'timeline') renderTimeline();
     if (btn.dataset.tab === 'mixer') renderMixer();
-    if (btn.dataset.tab === 'projects') refreshProjectsList();
+    if (btn.dataset.tab === 'home') refreshHome();
     if (btn.dataset.tab === 'midi') initMidiStudioOnce();
     if (btn.dataset.tab === 'ai') initAiStudioOnce();
     if (btn.dataset.tab === 'plugins') mountPluginPanel($('pluginPanelRoot'));
+    if (btn.dataset.tab === 'projects') renderCompatibilityReport();
   });
 });
 
 // ---------- Theme ----------
 $('themeToggleBtn').addEventListener('click', toggleTheme);
+// Design-system foundations: accessible tab semantics, shared tooltip, theme-aware canvas repaint.
+initTabs($('tabs'), { panelFor: (t) => $(`view-${t}`) });
+initTooltips();
+window.addEventListener('reeltape:themechange', () => { if (typeof pianoRoll !== 'undefined' && pianoRoll) pianoRoll.render(); });
 
 // ---------- PWA install + service worker ----------
 if ('serviceWorker' in navigator) {
@@ -128,16 +162,66 @@ $('installBtn').addEventListener('click', async () => {
   $('installBtn').style.display = 'none';
 });
 
+// Phase 3 (Task 4): a missing/disabled plugin effect never blocks playback or export; the user is
+// told once per effect per project when playing, and every time for a render/export (because the
+// result differs from their mix). The project's insert settings are never modified.
+const warnedMissingEffects = new Set();
+function handleEffectsSkipped(skipped, phase) {
+  const keyOf = (s) => `${projectId}|${s.ownerId}|${s.type}|${s.reason}`;
+  const fresh = phase === 'render' ? skipped : skipped.filter((s) => !warnedMissingEffects.has(keyOf(s)));
+  if (!fresh.length) return;
+  fresh.forEach((s) => warnedMissingEffects.add(keyOf(s)));
+  toast(describeSkippedEffects(fresh, phase), 'warning');
+}
+
 // ---------- Audio init (lazy, on first mic-needing action) ----------
-async function ensureEngine() {
-  if (engine.ready) return;
-  await engine.init();
-  mixer = new Mixer(engine.ctx);
-  metronome = new Metronome(engine.ctx);
-  metronome.setBpm(parseInt($('bpmSlider').value, 10));
-  $('permNote').style.display = 'none';
-  applyFxFromUI();
-  requestAnimationFrame(drawLoop);
+// Audio engine WITHOUT the microphone: AudioContext, effects chain, mixer and
+// metronome. Everything except live recording depends only on this, so
+// playback, MIDI and opening saved projects never trigger a permission prompt.
+// Sync init keeps AudioContext creation inside the caller's user gesture.
+async function ensureAudio() {
+  if (engine.ready && mixer) return;
+  engine.initContext();
+  if (!mixer) {
+    mixer = new Mixer(engine.ctx);
+    mixer.onEffectsSkipped = handleEffectsSkipped;
+    mixer.onRoutingIssues = ({ before }) => toast(`Mixer repaired ${before.issues.length} invalid routing connection(s). Review track routing and aux sends.`, 'warning');
+    metronome = new Metronome(engine.ctx);
+    metronome.setBpm(parseInt($('bpmSlider').value, 10));
+    applyFxFromUI();
+    requestAnimationFrame(drawLoop);
+  }
+}
+
+// Microphone: requested only when a feature needs live input (recording,
+// punch-in, input monitoring). Failure leaves everything else working and
+// tells the user what happened.
+const MIC_NOTE_TEXT = {
+  [MIC_STATE.IDLE]: 'Mic access needed — tap Record to allow',
+  [MIC_STATE.REQUESTING]: 'Waiting for microphone permission…',
+  [MIC_STATE.GRANTED]: 'Microphone ready',
+  [MIC_STATE.DENIED]: 'Microphone blocked — allow it in your browser settings to record. Everything else still works.',
+  [MIC_STATE.UNAVAILABLE]: 'No microphone available. Everything else still works.',
+  [MIC_STATE.ERROR]: 'Microphone could not start. Tap Record to try again.'
+};
+engine.onMicStateChange = (state) => {
+  const note = $('permNote');
+  note.textContent = MIC_NOTE_TEXT[state] || '';
+  note.dataset.micState = state;
+  note.style.display = state === MIC_STATE.GRANTED ? 'none' : '';
+};
+
+// Returns true if the microphone is ready; otherwise shows why and returns false.
+async function ensureMicrophone() {
+  await ensureAudio();
+  try {
+    await engine.requestMicrophone();
+    return true;
+  } catch (err) {
+    console.warn('Microphone unavailable:', err);
+    toast(err instanceof MicrophoneError ? err.message : 'Could not start the microphone.', 'error');
+    return false;
+  }
 }
 
 // ---------- Live meters / waveform ----------
@@ -205,7 +289,7 @@ $('gateSlider').addEventListener('input', (e) => {
   $('gateVal').textContent = e.target.value == 0 ? 'Off' : `${e.target.value}%`;
 });
 $('monitorBtn').addEventListener('click', async () => {
-  await ensureEngine();
+  if (!(await ensureMicrophone())) return; // monitoring the input needs the mic
   const on = $('monitorBtn').classList.toggle('on');
   engine.setMonitoring(on);
   $('monitorBtn').textContent = `🎧 Monitor: ${on ? 'On' : 'Off'}`;
@@ -220,7 +304,7 @@ $('bpmSlider').addEventListener('input', (e) => {
   if (timeline.view) timeline.view.setBpm(parseInt(e.target.value, 10));
 });
 $('metroBtn').addEventListener('click', async () => {
-  await ensureEngine();
+  await ensureAudio();
   const on = $('metroBtn').classList.toggle('on');
   if (on) metronome.start(); else metronome.stop();
 });
@@ -232,7 +316,7 @@ $('bgFileInput').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   if (!file) return;
   $('bgFileLabel').textContent = file.name;
-  await ensureEngine();
+  await ensureAudio();
   try {
     const arrBuf = await file.arrayBuffer();
     backgroundBuffer = await engine.ctx.decodeAudioData(arrBuf);
@@ -279,8 +363,17 @@ $('stopBtn').addEventListener('click', onStopClick);
 $('playBtn').addEventListener('click', onPlayClick);
 
 async function onRecordClick() {
-  await ensureEngine();
-  await engine.resume();
+  await ensureAudio();
+  // Recording explicitly asks for the microphone (browser prompt on first use).
+  let recordingStream;
+  try {
+    recordingStream = await acquireRecordingStream(engine);
+  } catch (err) {
+    console.warn('Recording could not start:', err);
+    $('statusText').textContent = 'Microphone unavailable';
+    toast(err instanceof MicrophoneError ? err.message : 'Recording could not start.', 'error');
+    return;
+  }
 
   const countBeats = parseInt($('countInSelect').value, 10);
   if (countBeats > 0) {
@@ -290,9 +383,10 @@ async function onRecordClick() {
     $('recordBtn').disabled = false;
   }
 
-  takeRecorderHolder.current = new TakeRecorder(engine.getRecordingStream());
+  takeRecorderHolder.current = new TakeRecorder(recordingStream);
   takeRecorderHolder.current.start();
   $('recDot').classList.add('live');
+  document.body.classList.add('is-recording'); // drives the transport REC label/ring (not colour-only)
   $('statusText').textContent = 'Recording…';
   $('pauseBtn').disabled = false;
   $('stopBtn').disabled = false;
@@ -315,6 +409,7 @@ async function onStopClick() {
   takeRecorderHolder.current = null;
   stopBackground();
   $('recDot').classList.remove('live');
+  document.body.classList.remove('is-recording');
   $('statusText').textContent = 'Ready';
   $('pauseBtn').disabled = true;
   $('pauseBtn').textContent = '❚❚';
@@ -331,7 +426,8 @@ async function addTakeAsTrack(take, name) {
   const arrBuf = await take.blob.arrayBuffer();
   const audioBuffer = await engine.ctx.decodeAudioData(arrBuf);
   const track = new Track({ name, buffer: audioBuffer });
-  track._takeBlob = take.blob; // kept for project save; not part of Track's own state
+  // Remember the original recorded bytes so saves reuse them verbatim (no re-encode).
+  registerAudioAsset(audioBuffer, { mimeType: take.blob.type, blob: take.blob });
   mixer.addTrack(track);
   pushUndoSnapshot();
   renderTakes();
@@ -341,7 +437,7 @@ async function addTakeAsTrack(take, name) {
 }
 
 async function addBufferAsTrack(buffer, name) {
-  await ensureEngine();
+  await ensureAudio();
   const track = new Track({ name, buffer });
   mixer.addTrack(track);
   pushUndoSnapshot();
@@ -364,6 +460,21 @@ async function initAiStudioOnce() {
     getTracks: () => (mixer ? mixer.tracks : []),
     getSelectedTrackId: () => selectedTrackId,
     addBufferAsTrack,
+    addMidiClip: (clip) => {
+      const previous = currentMidiClip;
+      midiClips.push(clip); currentMidiClip = clip;
+      if (pianoRoll) pianoRoll.setClip(clip);
+      renderMidiClipSelect();
+      syncMidiControls();
+      return () => {
+        midiClips = midiClips.filter((item) => item.id !== clip.id);
+        currentMidiClip = previous && midiClips.includes(previous) ? previous : (midiClips[0] || null);
+        if (!currentMidiClip) addNewMidiClip();
+        else if (pianoRoll) pianoRoll.setClip(currentMidiClip);
+        renderMidiClipSelect();
+        syncMidiControls();
+      };
+    },
     toast
   });
 }
@@ -403,7 +514,7 @@ function renderTakes() {
     const btns = document.createElement('div');
     btns.className = 'row';
     const trimBtn = mkBtn('✂ Trim', () => openTrimPrompt(track));
-    const normalizeBtn = mkBtn('📈 Normalize', () => { normalizeBuffer(track.buffer, 0.98); toast('Normalized'); renderTakes(); });
+    const normalizeBtn = mkBtn('📈 Normalize', () => { normalizeBuffer(track.buffer, 0.98); invalidateAudioAsset(track.buffer); /* samples edited in place: re-encode on next save */ toast('Normalized'); renderTakes(); });
     const silenceBtn = mkBtn('🔇 Remove silence', () => removeSilence(track));
     const delBtn = mkBtn('🗑', () => { mixer.removeTrack(track.id); pushUndoSnapshot(); renderTakes(); renderMixer(); renderTimeline(); });
 
@@ -418,11 +529,6 @@ function mkBtn(label, onClick) {
   b.textContent = label;
   b.addEventListener('click', onClick);
   return b;
-}
-function escapeHtml(s) {
-  const d = document.createElement('div');
-  d.textContent = s;
-  return d.innerHTML;
 }
 
 function openTrimPrompt(track) {
@@ -454,6 +560,16 @@ let liveMeterWidgets = new Map();
 // Tracks currently in automation "write" mode: moving the fader/pan while
 // the mixer is playing drops a breakpoint at the current playhead position.
 let automationWriteTracks = new Set();
+let automationWriteBuses = new Set();
+let automationLatchTouched = new Set();
+function recordAutomationInput(lane, value, isTouching = false) {
+  if (!mixer?.isPlaying || !lane || lane.mode === 'read') return;
+  if (lane.mode === 'touch' && !isTouching) return;
+  if (lane.mode === 'latch') automationLatchTouched.add(lane.id);
+  if (lane.mode === 'latch' && !automationLatchTouched.has(lane.id)) return;
+  lane.addPoint(mixer.currentTimelineSec(), value, lane.curve);
+}
+
 // Which strip's insert-effects chain the FX Rack panel is currently showing.
 let fxTargetKind = null; // 'track' | 'bus' | null
 let fxTargetId = null;
@@ -500,9 +616,8 @@ function renderMixer() {
     vol.type = 'range'; vol.className = 'vert'; vol.min = 0; vol.max = 150; vol.value = track.gain * 100;
     vol.addEventListener('input', () => {
       track.gain = vol.value / 100;
-      if (automationWriteTracks.has(track.id) && mixer.isPlaying) {
-        track.volumeAutomation.addPoint(mixer.currentTimelineSec(), track.gain);
-      }
+      if (automationWriteTracks.has(track.id)) recordAutomationInput(track.volumeAutomation, track.gain, vol.matches(':active'));
+      renderAutomationEditor();
       mixer.refreshLiveMix();
     });
     const meterUI = createChannelMeterUI();
@@ -513,9 +628,8 @@ function renderMixer() {
     pan.type = 'range'; pan.className = 'pan-row'; pan.min = -100; pan.max = 100; pan.value = track.pan * 100;
     pan.addEventListener('input', () => {
       track.pan = pan.value / 100;
-      if (automationWriteTracks.has(track.id) && mixer.isPlaying) {
-        track.panAutomation.addPoint(mixer.currentTimelineSec(), track.pan);
-      }
+      if (automationWriteTracks.has(track.id)) recordAutomationInput(track.panAutomation, track.pan, pan.matches(':active'));
+      renderAutomationEditor();
       mixer.refreshLiveMix();
     });
 
@@ -538,10 +652,21 @@ function renderMixer() {
       const row = document.createElement('div');
       row.className = 'ch-send-row';
       const label = document.createElement('span'); label.textContent = bus.name.slice(0, 4);
+      const mode = document.createElement('select');
+      mode.className = 'ch-send-mode';
+      mode.title = `${bus.name} send tap position`;
+      mode.setAttribute('aria-label', `${bus.name} send tap position`);
+      mode.innerHTML = '<option value="post">Post</option><option value="pre">Pre</option>';
+      mode.value = track.sendModes?.[bus.id] === 'pre' ? 'pre' : 'post';
+      mode.addEventListener('change', () => {
+        track.sendModes ||= {};
+        track.sendModes[bus.id] = mode.value;
+        if (mixer.isPlaying) mixer.playFrom(mixer.currentTimelineSec()).catch((e) => console.error(e));
+      });
       const send = document.createElement('input');
       send.type = 'range'; send.min = 0; send.max = 100; send.value = (track.sends[bus.id] || 0) * 100;
       send.addEventListener('input', () => { track.sends[bus.id] = send.value / 100; mixer.refreshLiveMix(); });
-      row.append(label, send);
+      row.append(label, mode, send);
       sendsWrap.appendChild(row);
     });
 
@@ -552,8 +677,8 @@ function renderMixer() {
     autoBtn.textContent = automationWriteTracks.has(track.id) ? '● Writing' : 'Automation';
     autoBtn.title = 'Enable, then play + move the fader/pan to write automation';
     autoBtn.addEventListener('click', () => {
-      if (automationWriteTracks.has(track.id)) automationWriteTracks.delete(track.id);
-      else automationWriteTracks.add(track.id);
+      if (automationWriteTracks.has(track.id)) { automationWriteTracks.delete(track.id); track.volumeAutomation.setMode('read'); track.panAutomation.setMode('read'); }
+      else { automationWriteTracks.add(track.id); track.volumeAutomation.setMode('write'); track.panAutomation.setMode('write'); }
       renderMixer();
     });
 
@@ -564,7 +689,7 @@ function renderMixer() {
     const soloBtn = mkBtn('S', () => { track.solo = !track.solo; soloBtn.classList.toggle('on', track.solo); mixer.refreshLiveMix(); });
     soloBtn.className = 'solo' + (track.solo ? ' on' : '');
     const fxBtn = mkBtn('FX' + (track.inserts.length ? ` ${track.inserts.length}` : ''), () => {
-      fxTargetKind = 'track'; fxTargetId = track.id; renderFxRack(); renderMixer();
+      fxTargetKind = 'track'; fxTargetId = track.id; selectedTrackId = track.id; renderFxRack(); renderMixer();
     });
     if (fxTargetKind === 'track' && fxTargetId === track.id) fxBtn.classList.add('on');
     buttons.append(muteBtn, soloBtn, fxBtn);
@@ -575,7 +700,9 @@ function renderMixer() {
 
   renderBuses();
   renderMasterStrip();
+  renderAutomationEditor();
   renderFloatingMixer();
+  renderStemExportControls();
 }
 
 // ---------- Buses + master (Phase 2) ----------
@@ -597,7 +724,11 @@ function renderBuses() {
     faderRow.className = 'ch-fader-row';
     const vol = document.createElement('input');
     vol.type = 'range'; vol.className = 'vert'; vol.min = 0; vol.max = 150; vol.value = bus.gainValue * 100;
-    vol.addEventListener('input', () => { bus.gainValue = vol.value / 100; mixer.refreshLiveMix(); });
+    vol.addEventListener('input', () => {
+      bus.gainValue = vol.value / 100;
+      if (automationWriteBuses.has(bus.id)) recordAutomationInput(bus.volumeAutomation, bus.gainValue, vol.matches(':active'));
+      mixer.refreshLiveMix();
+    });
     const meterUI = createChannelMeterUI();
     liveMeterWidgets.set(bus.id, { ...meterUI, kind: 'bus' });
     faderRow.append(vol, meterUI.root);
@@ -613,12 +744,101 @@ function renderBuses() {
       fxTargetKind = 'bus'; fxTargetId = bus.id; renderFxRack(); renderBuses();
     });
     if (fxTargetKind === 'bus' && fxTargetId === bus.id) fxBtn.classList.add('on');
-    buttons.append(muteBtn, soloBtn, fxBtn, delBtn);
+    const renameBtn = mkBtn('Rename', () => {
+      const nextName = prompt('Bus name', bus.name);
+      if (nextName !== null) { bus.name = nextName.trim() || bus.name; renderMixer(); }
+    });
+    const autoBtn = mkBtn(automationWriteBuses.has(bus.id) ? '● Writing' : 'Automation', () => {
+      if (automationWriteBuses.has(bus.id)) { automationWriteBuses.delete(bus.id); bus.volumeAutomation.setMode('read'); } else { automationWriteBuses.add(bus.id); bus.volumeAutomation.setMode('write'); }
+      renderBuses();
+    });
+    autoBtn.classList.toggle('on', automationWriteBuses.has(bus.id));
+    autoBtn.title = 'Enable, then play and move the bus fader to write bus volume automation';
+    buttons.append(renameBtn, autoBtn, muteBtn, soloBtn, fxBtn, delBtn);
 
     strip.append(name, faderRow, buttons);
     busConsole.appendChild(strip);
   });
 }
+
+let masteringReferenceBuffer = null;
+let masteringLastAnalysis = null;
+let masteringMixBuffer = null;
+
+function drawMasterSpectrum(buffer) {
+  const canvas = $('masterSpectrumCanvas');
+  if (!canvas || !buffer) return;
+  const ctx = canvas.getContext('2d');
+  const width = canvas.width, height = canvas.height;
+  ctx.clearRect(0, 0, width, height);
+  const spectrum = analyzeSpectrum(buffer);
+  const bins = spectrum.filter((bin) => bin.frequency >= 20 && bin.frequency <= 20000);
+  const minDb = -100, maxDb = 0;
+  ctx.beginPath();
+  bins.forEach((bin, i) => {
+    const x = (Math.log10(bin.frequency / 20) / Math.log10(20000 / 20)) * width;
+    const y = height - Math.max(0, Math.min(1, (bin.magnitudeDb - minDb) / (maxDb - minDb))) * height;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#4fd1c5';
+  ctx.lineWidth = 2; ctx.stroke();
+  ctx.strokeStyle = 'rgba(128,128,128,.25)'; ctx.lineWidth = 1;
+  [0.25, 0.5, 0.75].forEach((f) => { ctx.beginPath(); ctx.moveTo(0, height*f); ctx.lineTo(width, height*f); ctx.stroke(); });
+}
+
+function showMasteringAnalysis(label, result) {
+  const metrics = $('masteringMetrics');
+  metrics.textContent = `${label}: Integrated loudness ${Number.isFinite(result.integratedLufs) ? result.integratedLufs.toFixed(1) + ' LUFS' : '—'} · True peak ${Number.isFinite(result.truePeakDb) ? result.truePeakDb.toFixed(1) + ' dBTP' : '—'} · Sample peak ${Number.isFinite(result.samplePeakDb) ? result.samplePeakDb.toFixed(1) + ' dBFS' : '—'} · RMS ${Number.isFinite(result.rmsDb) ? result.rmsDb.toFixed(1) + ' dBFS' : '—'}`;
+}
+
+$('masterAnalyzeBtn').addEventListener('click', async () => {
+  if (!mixer || !mixer.tracks.some((track) => track.buffer)) { $('masteringStatus').textContent = 'Add or record audio before analyzing.'; return; }
+  $('masteringStatus').textContent = 'Rendering mixdown for loudness and spectrum analysis…';
+  try {
+    masteringMixBuffer = await mixer.renderMixdown();
+    masteringLastAnalysis = analyzeLoudness(masteringMixBuffer);
+    showMasteringAnalysis('Mix', masteringLastAnalysis);
+    drawMasterSpectrum(masteringMixBuffer);
+    $('masteringStatus').textContent = 'Analysis complete. LUFS uses K-weighted gated blocks; true peak is a 4× interpolation estimate, not a certified broadcast meter.';
+    $('masterCompareBtn').disabled = !masteringReferenceBuffer;
+  } catch (error) { $('masteringStatus').textContent = `Analysis failed: ${error.message}`; }
+});
+
+$('masterReferenceFile').addEventListener('change', async (event) => {
+  const file = event.target.files?.[0];
+  if (!file) { masteringReferenceBuffer = null; $('masterCompareBtn').disabled = true; return; }
+  try {
+    const bytes = await file.arrayBuffer();
+    masteringReferenceBuffer = await engine.ctx.decodeAudioData(bytes.slice(0));
+    $('masteringStatus').textContent = `Reference loaded: ${file.name}. Analyze the mix, then compare.`;
+    $('masterCompareBtn').disabled = !masteringMixBuffer;
+  } catch (error) { masteringReferenceBuffer = null; $('masteringStatus').textContent = `Could not decode reference audio: ${error.message}`; }
+});
+
+$('masterCompareBtn').addEventListener('click', () => {
+  if (!masteringMixBuffer || !masteringReferenceBuffer) return;
+  const mix = masteringLastAnalysis || analyzeLoudness(masteringMixBuffer);
+  const reference = analyzeLoudness(masteringReferenceBuffer);
+  const loudnessDelta = mix.integratedLufs - reference.integratedLufs;
+  const peakDelta = mix.truePeakDb - reference.truePeakDb;
+  $('masteringStatus').textContent = `Reference comparison — loudness ${loudnessDelta >= 0 ? '+' : ''}${loudnessDelta.toFixed(1)} LU; true peak ${peakDelta >= 0 ? '+' : ''}${peakDelta.toFixed(1)} dB. Match level by ear; this does not auto-normalize the mix.`;
+});
+
+$('masterRenderBtn').addEventListener('click', async () => {
+  if (!mixer || !mixer.tracks.some((track) => track.buffer)) { $('masteringStatus').textContent = 'Add or record audio before mastering.'; return; }
+  const button = $('masterRenderBtn'); button.disabled = true;
+  $('masteringStatus').textContent = 'Rendering mastering chain…';
+  try {
+    const source = await mixer.renderMixdown();
+    const mastered = await renderMasteredBuffer(source, $('masterPresetSelect').value, { width: Number($('masterWidthRange').value) / 100, ceiling: Number($('masterCeilingRange').value) });
+    const analysis = analyzeLoudness(mastered);
+    showMasteringAnalysis('Mastered', analysis);
+    drawMasterSpectrum(mastered);
+    downloadBlob(audioBufferToWavBlob(mastered), `${projectName.replace(/\s+/g, '_')}_mastered.wav`);
+    $('masteringStatus').textContent = 'Master render complete and WAV export started. Review the result on multiple playback systems before release.';
+  } catch (error) { $('masteringStatus').textContent = `Master render failed: ${error.message}`; }
+  finally { button.disabled = false; }
+});
 
 function renderMasterStrip() {
   if (!mixer) return;
@@ -717,6 +937,26 @@ function liveInsertInstances() {
   return fxTargetKind === 'track' ? mixer.getTrackInsertInstances(fxTargetId) : mixer.getBusInsertInstances(fxTargetId);
 }
 
+function renderMissingFxCard(target, desc, index) {
+  const card = document.createElement('div');
+  card.className = 'fx-card fx-missing';
+  card.setAttribute('role', 'group');
+  const header = document.createElement('div');
+  header.className = 'fx-card-header';
+  const title = document.createElement('span'); title.textContent = `${index + 1}. ${desc.type}`;
+  const badge = document.createElement('span'); badge.className = 'badge'; badge.textContent = '⚠ Unavailable';
+  const upBtn = mkBtn('↑', () => { if (index === 0) return; [target.inserts[index - 1], target.inserts[index]] = [target.inserts[index], target.inserts[index - 1]]; rebuildPlaybackIfPlaying(); renderFxRack(); renderMixer(); });
+  const downBtn = mkBtn('↓', () => { if (index === target.inserts.length - 1) return; [target.inserts[index + 1], target.inserts[index]] = [target.inserts[index], target.inserts[index + 1]]; rebuildPlaybackIfPlaying(); renderFxRack(); renderMixer(); });
+  const removeBtn = mkBtn('✕', () => { target.inserts.splice(index, 1); rebuildPlaybackIfPlaying(); renderFxRack(); renderMixer(); });
+  removeBtn.setAttribute('aria-label', 'Remove this unavailable effect from the project');
+  header.append(title, badge, upBtn, downBtn, removeBtn);
+  const note = document.createElement('p');
+  note.className = 'text-secondary';
+  note.textContent = 'This effect’s plugin is disabled, removed or not installed here. It is skipped during playback and export, and its settings are kept in the project. Re-enable the plugin in the Plugins tab to bring it back.';
+  card.append(header, note);
+  return card;
+}
+
 function renderFxRack() {
   const list = $('fxRackList');
   const label = $('fxRackTargetLabel');
@@ -729,8 +969,11 @@ function renderFxRack() {
   label.textContent = `${target.name || 'Bus'} — insert chain (processed top to bottom)`;
 
   target.inserts.forEach((desc, index) => {
+    if (!desc.id) desc.id = makeId('fx');
+    // Phase 3: an effect whose plugin is disabled/removed is shown (and can be reordered/removed),
+    // never hidden: its type/params/bypass stay in the project untouched.
+    if (!hasEffectType(desc.type)) { list.appendChild(renderMissingFxCard(target, desc, index)); return; }
     const def = EFFECT_REGISTRY[desc.type];
-    if (!def) return;
     const card = document.createElement('div');
     card.className = 'fx-card' + (desc.bypassed ? ' bypassed' : '');
 
@@ -780,14 +1023,23 @@ function renderFxRack() {
       input.type = 'range';
       input.min = schema.min; input.max = schema.max; input.step = schema.step;
       input.value = current;
+      const autoKey = `${desc.id}:${schema.name}`;
+      const autoBtn = document.createElement('button'); autoBtn.type = 'button'; autoBtn.textContent = target.effectAutomation?.[autoKey] ? '● Auto' : 'Auto'; autoBtn.title = 'Create or select automation for this effect parameter';
+      autoBtn.addEventListener('click', () => {
+        target.effectAutomation ||= {};
+        if (!target.effectAutomation[autoKey]) { target.effectAutomation[autoKey] = new AutomationLane(`${desc.type}.${schema.name}`); target.effectAutomation[autoKey].mode = 'write'; }
+        selectedAutomationEffectKey = autoKey; selectedAutomationEffectIndex = index; { $('automationTargetSelect').value = `${fxTargetKind}:${target.id}`; if (![...$('automationLaneSelect').options].some(o => o.value === 'effect')) { const opt=document.createElement('option'); opt.value='effect'; opt.textContent='Effect Parameter'; $('automationLaneSelect').append(opt); } $('automationLaneSelect').value='effect'; } renderAutomationEditor(); renderFxRack();
+      });
       input.addEventListener('input', () => {
         const value = parseFloat(input.value);
         desc.params[schema.name] = value;
         valueSpan.textContent = `${Math.round(value * 100) / 100}${schema.unit || ''}`;
         const live = liveInsertInstances();
         if (live && live[index]) live[index].setParam(schema.name, value);
+        const lane = target.effectAutomation?.[autoKey];
+        if (lane && lane.mode !== 'read') recordAutomationInput(lane, value, input.matches(':active'));
       });
-      row.append(label2, input, valueSpan);
+      row.append(label2, input, valueSpan, autoBtn);
       paramsWrap.appendChild(row);
     });
 
@@ -810,6 +1062,27 @@ function renderFxRack() {
       renderFxRack();
     });
 
+    if (desc.type === 'sidechainCompressor' && mixer?.tracks?.length) {
+      const sidechainRow = document.createElement('div');
+      sidechainRow.className = 'fx-param-row';
+      const sidechainLabel = document.createElement('label');
+      sidechainLabel.textContent = 'Sidechain Source';
+      const sidechainSelect = document.createElement('select');
+      const none = document.createElement('option'); none.value = ''; none.textContent = 'Self / no external key';
+      sidechainSelect.appendChild(none);
+      mixer.tracks.filter((track) => fxTargetKind !== 'track' || track.id !== target.id).forEach((track) => {
+        const option = document.createElement('option'); option.value = track.id; option.textContent = track.name;
+        sidechainSelect.appendChild(option);
+      });
+      sidechainSelect.value = desc.sidechainTrackId || '';
+      sidechainSelect.addEventListener('change', () => {
+        desc.sidechainTrackId = sidechainSelect.value || null;
+        rebuildPlaybackIfPlaying();
+      });
+      sidechainRow.append(sidechainLabel, sidechainSelect);
+      paramsWrap.appendChild(sidechainRow);
+    }
+
     card.append(header, paramsWrap);
     list.appendChild(card);
   });
@@ -827,18 +1100,128 @@ $('fxAddBtn').addEventListener('click', () => {
   const type = $('fxAddSelect').value;
   if (!target || !type || !EFFECT_REGISTRY[type]) { toast('Select a track/bus strip\'s "FX" button first.'); return; }
   const def = EFFECT_REGISTRY[type];
-  const defaultParams = {};
-  def.paramSchema.forEach((s) => { defaultParams[s.name] = (s.min + s.max) / 2; });
-  target.inserts.push({ type, params: defaultParams, bypassed: false });
+  const defaultParams = { ...(def.defaultParams || {}) };
+  def.paramSchema.forEach((s) => { if (defaultParams[s.name] == null) defaultParams[s.name] = (s.min + s.max) / 2; });
+  target.inserts.push({ id: makeId('fx'), type, params: defaultParams, bypassed: false, ...(type === 'sidechainCompressor' ? { sidechainTrackId: null } : {}) });
   rebuildPlaybackIfPlaying();
   renderFxRack(); renderMixer(); renderBuses();
 });
 
-// Single shared rAF loop feeding every visible meter widget — cheap even
-// with many strips since it's just reading already-computed AnalyserNode
-// data. Phase 10: skipped entirely while the Mixer tab isn't on screen,
-// since there's nothing visible to update.
+let selectedAutomationEffectKey = null;
+let selectedAutomationEffectIndex = -1;
+function selectedAutomationOwner() {
+  const value = $('automationTargetSelect')?.value || '';
+  if (value.startsWith('bus:')) return mixer?.getBus(value.slice(4)) || null;
+  if (value.startsWith('track:')) return mixer?.getTrack(value.slice(6)) || null;
+  return mixer?.getTrack(value) || null; // legacy selector value
+}
+function selectedAutomationLane() {
+  const owner = selectedAutomationOwner(); if (!owner) return null;
+  const key = $('automationLaneSelect')?.value || 'volume';
+  if (key === 'effect') return owner.effectAutomation?.[selectedAutomationEffectKey] || null;
+  if (owner.type === 'group' || owner.type === 'aux') return key === 'volume' ? owner.volumeAutomation : null;
+  return key === 'pan' ? owner.panAutomation : owner.volumeAutomation;
+}
+function automationValueRange() {
+  const owner = selectedAutomationOwner(); const key = $('automationLaneSelect')?.value || 'volume';
+  if (key === 'pan') return { min: -1, max: 1 };
+  if (key === 'effect' && owner && selectedAutomationEffectKey) {
+    const [insertId,param] = selectedAutomationEffectKey.split(':');
+    const desc = owner.inserts?.find((item) => item.id === insertId);
+    const schema = desc && EFFECT_REGISTRY[desc.type]?.paramSchema?.find((item) => item.name === param);
+    if (schema) return { min: schema.min, max: schema.max };
+    const values = owner.effectAutomation?.[selectedAutomationEffectKey]?.points?.map((point) => point.value) || [0,1];
+    return { min: Math.min(...values), max: Math.max(...values, Math.min(...values)+1) };
+  }
+  return { min: 0, max: 1.5 };
+}
+function renderAutomationEditor() {
+  const select = $('automationTargetSelect'); const canvas = $('automationEditorCanvas');
+  if (!select || !canvas) return;
+  const previous = select.value; select.innerHTML = '';
+  (mixer?.tracks || []).forEach((track) => { const option = document.createElement('option'); option.value = `track:${track.id}`; option.textContent = `Track · ${track.name}`; select.append(option); });
+  (mixer?.buses || []).forEach((bus) => { const option = document.createElement('option'); option.value = `bus:${bus.id}`; option.textContent = `Bus · ${bus.name}`; select.append(option); });
+  if ([...select.options].some(o=>o.value===previous)) select.value = previous; else if (selectedTrackId && mixer?.getTrack(selectedTrackId)) select.value = `track:${selectedTrackId}`;
+  const lane = selectedAutomationLane(); const ctx = canvas.getContext('2d');
+  const width = Math.max(320, canvas.clientWidth || 320); const height = 150; const dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,width,height);
+  ctx.strokeStyle = 'rgba(150,160,180,.22)'; ctx.lineWidth = 1;
+  for (let i=0;i<=4;i++){ const y=12+i*31; ctx.beginPath();ctx.moveTo(28,y);ctx.lineTo(width-10,y);ctx.stroke(); }
+  const duration = Math.max(1, mixer?.totalDuration || 30); const {min,max} = automationValueRange();
+  const xAt = (t) => 28 + Math.max(0,Math.min(1,t/duration))*(width-40); const yAt = (v) => 12+(max-Math.max(min,Math.min(max,v)))/(max-min)*124;
+  if (lane?.points?.length) { ctx.strokeStyle = '#E8A33D';ctx.lineWidth=2;ctx.beginPath();lane.points.forEach((p,i)=>{const x=xAt(p.timeSec),y=yAt(p.value);if(!i)ctx.moveTo(x,y);else ctx.lineTo(x,y);});ctx.stroke();ctx.fillStyle='#F3B94F';lane.points.forEach(p=>{ctx.beginPath();ctx.arc(xAt(p.timeSec),yAt(p.value),4,0,Math.PI*2);ctx.fill();}); }
+  const status = $('automationStatus'); if(status) status.textContent = lane ? `${lane.param} · ${lane.points.length} points · ${lane.mode.toUpperCase()} · ${lane.curve}` : 'Select a track and parameter. Tap the curve to add a point.';
+  $('automationModeSelect').value = lane?.mode || 'read'; $('automationCurveSelect').value = lane?.curve || 'linear';
+}
+function automationCanvasPoint(event) {
+  const canvas=$('automationEditorCanvas'), rect=canvas.getBoundingClientRect(), lane=selectedAutomationLane(); if(!lane)return;
+  const duration=Math.max(1,mixer?.totalDuration||30), {min,max}=automationValueRange();
+  const x=Math.max(28,Math.min(rect.width-12,event.clientX-rect.left)); const y=Math.max(12,Math.min(136,event.clientY-rect.top));
+  lane.addPoint(((x-28)/(rect.width-40))*duration,max-((y-12)/124)*(max-min),lane.curve); pushUndoSnapshot(); renderAutomationEditor();
+}
+$('automationTargetSelect')?.addEventListener('change',()=>{const owner=selectedAutomationOwner();if(owner&&(owner.type==='group'||owner.type==='aux')&&$('automationLaneSelect').value==='pan')$('automationLaneSelect').value='volume';renderAutomationEditor();});
+$('automationLaneSelect')?.addEventListener('change',renderAutomationEditor);
+$('automationModeSelect')?.addEventListener('change',()=>{const lane=selectedAutomationLane(), mode=$('automationModeSelect').value, owner=selectedAutomationOwner(); if(lane){lane.setMode(mode); if(owner && $('automationLaneSelect').value!=='effect'){ if(owner.type==='group'||owner.type==='aux'){if(mode==='read')automationWriteBuses.delete(owner.id);else automationWriteBuses.add(owner.id);} else {if(mode==='read')automationWriteTracks.delete(owner.id);else automationWriteTracks.add(owner.id); owner.volumeAutomation.setMode(mode);owner.panAutomation.setMode(mode);} } renderAutomationEditor();}});
+$('automationCurveSelect')?.addEventListener('change',()=>{const lane=selectedAutomationLane();if(lane){lane.curve=$('automationCurveSelect').value;renderAutomationEditor();}});
+$('automationAddPointBtn')?.addEventListener('click',()=>{const lane=selectedAutomationLane(),owner=selectedAutomationOwner();if(!lane||!owner)return;const param=$('automationLaneSelect').value;lane.addPoint(mixer.isPlaying?mixer.currentTimelineSec():0,param==='pan'?owner.pan:(owner.gainValue??owner.gain),lane.curve);pushUndoSnapshot();renderAutomationEditor();});
+$('automationClearBtn')?.addEventListener('click',()=>{const lane=selectedAutomationLane();if(lane){lane.clear();pushUndoSnapshot();renderAutomationEditor();}});
+let automationDraggingPoint = null;
+let automationSuppressClick = false;
+$('automationEditorCanvas')?.addEventListener('pointerdown',(event)=>{
+  const lane=selectedAutomationLane(),canvas=$('automationEditorCanvas'); if(!lane)return;
+  const rect=canvas.getBoundingClientRect(),duration=Math.max(1,mixer?.totalDuration||30),{min,max}=automationValueRange();
+  const x=event.clientX-rect.left,y=event.clientY-rect.top,xAt=t=>28+(t/duration)*(rect.width-40),yAt=v=>12+(max-v)/(max-min)*124;
+  let nearest=-1,dist=14; lane.points.forEach((point,index)=>{const d=Math.hypot(xAt(point.timeSec)-x,yAt(point.value)-y);if(d<dist){dist=d;nearest=index;}});
+  if(nearest>=0){automationDraggingPoint={lane,index:nearest};canvas.setPointerCapture(event.pointerId);event.preventDefault();}
+});
+$('automationEditorCanvas')?.addEventListener('pointermove',(event)=>{
+  if(!automationDraggingPoint)return; const {lane,index}=automationDraggingPoint,canvas=$('automationEditorCanvas'),rect=canvas.getBoundingClientRect(),duration=Math.max(1,mixer?.totalDuration||30),{min,max}=automationValueRange();
+  const x=Math.max(28,Math.min(rect.width-12,event.clientX-rect.left)),y=Math.max(12,Math.min(136,event.clientY-rect.top));
+  lane.points[index].timeSec=((x-28)/(rect.width-40))*duration;lane.points[index].value=max-((y-12)/124)*(max-min);lane.points.sort((a,b)=>a.timeSec-b.timeSec);automationDraggingPoint.index=lane.points.indexOf(lane.points.reduce((best,p)=>Math.abs(p.timeSec-((x-28)/(rect.width-40))*duration)<Math.abs(best.timeSec-((x-28)/(rect.width-40))*duration)?p:best));renderAutomationEditor();
+});
+$('automationEditorCanvas')?.addEventListener('pointerup',()=>{if(automationDraggingPoint){automationDraggingPoint=null;automationSuppressClick=true;pushUndoSnapshot();}});
+$('automationEditorCanvas')?.addEventListener('click',(event)=>{if(automationSuppressClick){automationSuppressClick=false;return;}automationCanvasPoint(event);});
+
+// One shared adaptive timer feeds meters and playback automation. It stays
+// at an interactive cadence during playback or while the Mixer is visible,
+// and backs off when idle so hidden views do not wake the CPU every frame.
+let meterLoopTimer = null;
+function scheduleMeterLoop() {
+  if (meterLoopTimer !== null) return;
+  const delay = getMeterLoopDelay({
+    isPlaying: !!mixer?.isPlaying,
+    isMixerVisible: isViewActive('mixer'),
+    isDocumentVisible: document.visibilityState !== 'hidden'
+  });
+  meterLoopTimer = setTimeout(() => {
+    meterLoopTimer = null;
+    meterLoop();
+  }, delay);
+}
+
 function meterLoop() {
+  if (mixer?.isPlaying) {
+    const time = mixer.currentTimelineSec();
+    // Write records the current control continuously; Latch starts after the
+    // first user touch and then keeps recording until playback stops.
+    mixer.tracks.forEach((track) => {
+      for (const [lane, value] of [[track.volumeAutomation, track.gain], [track.panAutomation, track.pan]]) {
+        if (lane.mode === 'write' || (lane.mode === 'latch' && automationLatchTouched.has(lane.id))) recordAutomationInput(lane, value, true);
+      }
+      const instances = mixer.getTrackInsertInstances(track.id);
+      Object.entries(track.effectAutomation || {}).forEach(([key,lane]) => {
+        const [insertId,param]=key.split(':'); const index=track.inserts.findIndex((d)=>d.id===insertId);
+        if (lane.mode === 'write' || (lane.mode === 'latch' && automationLatchTouched.has(lane.id))) recordAutomationInput(lane, track.inserts[index]?.params?.[param] ?? 0, true);
+        if(index<0||!instances?.[index]||!lane.enabled)return;
+        const fallback=track.inserts[index].params?.[param] ?? 0; instances[index].setParam(param,lane.valueAt(time,fallback));
+      });
+    });
+    mixer.buses.forEach((bus) => {
+      if (bus.volumeAutomation.mode === 'write' || (bus.volumeAutomation.mode === 'latch' && automationLatchTouched.has(bus.volumeAutomation.id))) recordAutomationInput(bus.volumeAutomation, bus.gainValue, true);
+      const instances=mixer.getBusInsertInstances(bus.id);
+      Object.entries(bus.effectAutomation||{}).forEach(([key,lane])=>{const [insertId,param]=key.split(':');const index=bus.inserts.findIndex((d)=>d.id===insertId);if(lane.mode==='write'||(lane.mode==='latch'&&automationLatchTouched.has(lane.id)))recordAutomationInput(lane,bus.inserts[index]?.params?.[param]??0,true);if(index<0||!instances?.[index]||!lane.enabled)return;instances[index].setParam(param,lane.valueAt(time,bus.inserts[index].params?.[param]??0));});
+    });
+  } else if (automationLatchTouched.size) automationLatchTouched.clear();
   if (mixer && isViewActive('mixer')) {
     liveMeterWidgets.forEach((widget, key) => {
       let reading = null;
@@ -850,9 +1233,14 @@ function meterLoop() {
       });
     });
   }
-  requestAnimationFrame(meterLoop);
+  scheduleMeterLoop();
 }
-requestAnimationFrame(meterLoop);
+// Wake the loop after tab changes and when a backgrounded page becomes visible.
+document.querySelectorAll('#tabs button[data-tab]').forEach((button) => {
+  button.addEventListener('click', () => scheduleMeterLoop());
+});
+document.addEventListener('visibilitychange', () => scheduleMeterLoop());
+scheduleMeterLoop();
 $('mixDownBtn').addEventListener('click', () => switchTab('export'));
 $('mixClearBtn').addEventListener('click', () => {
   if (!mixer || !mixer.tracks.length) return;
@@ -977,9 +1365,15 @@ $('punchRecordBtn').addEventListener('click', async () => {
   const loop = timeline.view.loop;
   if (!clip) { toast('Select the clip you want to punch into.'); return; }
   if (!loop.enabled) { toast('Set a loop region first — it defines the punch in/out window.'); return; }
-  await ensureEngine();
-  await engine.resume();
-  punchRecorder = { rec: new TakeRecorder(engine.getRecordingStream()), clip, loop: { ...loop } };
+  await ensureAudio();
+  let punchStream;
+  try {
+    punchStream = await acquireRecordingStream(engine);
+  } catch (err) {
+    toast(err instanceof MicrophoneError ? err.message : 'Punch recording could not start.', 'error');
+    return;
+  }
+  punchRecorder = { rec: new TakeRecorder(punchStream), clip, loop: { ...loop } };
   punchRecorder.rec.start();
   $('punchRecordBtn').textContent = '⏺ Recording punch — tap to stop';
   toast('Punch recording…');
@@ -1103,9 +1497,16 @@ $('bpmDetectBtn').addEventListener('click', () => {
 $('lyricsShowBtn').addEventListener('click', () => {
   const raw = $('lyricsInput').value.trim();
   if (!raw) { $('lyricsInput').focus(); return; }
-  lyricsDoc.setFromRawText(raw);
+  // syncText keeps line/word timestamps and inline chords for every line whose text did not change
+  // (and for lines that merely moved). The old setFromRawText() rebuilt every line untimed and wiped
+  // all chords on every press of Reading mode, even when nothing was edited.
+  const hadData = lyricsDoc.isTagged || lyricsDoc.isWordTagged || chordEditor.hasAnyChords();
+  const sync = lyricsDoc.syncText(raw);
   lyricsDoc.key = $('keyInput').value.trim();
   lyricsDoc.chordsText = $('chordsInput').value.trim();
+  if (sync.changed && hadData) toast('Lyrics updated. Timing and chords were kept for lines that were not edited.');
+  if (chordEditorOpen) renderChordEditorLines();
+  autoSaver?.markDirty();
   renderLyricsLines();
   $('lyricsEditView').style.display = 'none';
   $('lyricsDisplayView').style.display = 'block';
@@ -1340,34 +1741,37 @@ $('chordEditorToggleBtn').addEventListener('click', (e) => {
 // Clicking a lyric line in the chord editor places a chord at the nearest
 // character position; clicking an existing chord badge edits/removes it.
 $('chordEditorLines').addEventListener('click', (e) => {
+  // The line is identified by the nearest data-line-idx ancestor (present on EVERY row, with or
+  // without chords) and validated against the document; the old code read it off the lyric div,
+  // which chordless lines lacked, so the first chord on any line threw a TypeError.
+  const lineIdx = chordEditor.lineIdxFromElement(e.target);
+  if (lineIdx < 0) return;
   const chordBadge = e.target.closest('.chordline-chord');
   if (chordBadge) {
-    const row = e.target.closest('.chordline-row');
-    const lineIdx = parseInt(row.dataset.lineIdx, 10);
     const pos = parseInt(chordBadge.dataset.pos, 10);
     const next = prompt('Edit chord (leave blank to remove):', chordBadge.textContent);
     if (next === null) return;
-    if (next.trim() === '') chordEditor.removeChord(lineIdx, pos);
-    else chordEditor.addChord(lineIdx, pos, next.trim());
-    renderChordEditorLines();
+    const changed = next.trim() === '' ? chordEditor.removeChord(lineIdx, pos) : chordEditor.addChord(lineIdx, pos, next);
+    if (changed) { renderChordEditorLines(); autoSaver?.markDirty(); }
     return;
   }
   const lyricRow = e.target.closest('.chordline-lyric');
   if (lyricRow) {
-    const lineIdx = parseInt(lyricRow.dataset.lineIdx, 10);
-    const text = lyricsDoc.lines[lineIdx].text;
-    // Estimate the clicked character offset from click-x vs element width
-    // (monospace-safe approximation — good enough for placing a chord,
-    // and can be nudged afterward by re-clicking the badge).
-    const rect = lyricRow.getBoundingClientRect();
-    const fraction = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0;
-    const pos = Math.max(0, Math.min(text.length, Math.round(fraction * text.length)));
+    // Estimate the clicked character offset from click-x across the TEXT's rendered width (not the
+    // full-width row, which skewed short lines). Good enough to place a chord; re-click a badge to edit.
+    let left; let width;
+    try {
+      const range = document.createRange(); range.selectNodeContents(lyricRow);
+      const tr = range.getBoundingClientRect(); left = tr.left; width = tr.width;
+    } catch (_) { /* fall back to the row box below */ }
+    if (!(width > 0)) { const rect = lyricRow.getBoundingClientRect(); left = rect.left; width = rect.width; }
+    const pos = chordEditor.posFromFraction(lineIdx, width > 0 ? (e.clientX - left) / width : 0);
     const chord = prompt('Chord to place here (e.g. G, Am7, D/F#):', '');
-    if (chord && chord.trim()) { chordEditor.addChord(lineIdx, pos, chord.trim()); renderChordEditorLines(); }
+    if (chord && chord.trim() && chordEditor.addChord(lineIdx, pos, chord)) { renderChordEditorLines(); autoSaver?.markDirty(); }
   }
 });
-$('transposeUpBtn').addEventListener('click', () => { chordEditor.transposeAll(1); if (chordEditorOpen) renderChordEditorLines(); });
-$('transposeDownBtn').addEventListener('click', () => { chordEditor.transposeAll(-1); if (chordEditorOpen) renderChordEditorLines(); });
+$('transposeUpBtn').addEventListener('click', () => { chordEditor.transposeAll(1); if (chordEditorOpen) renderChordEditorLines(); autoSaver?.markDirty(); });
+$('transposeDownBtn').addEventListener('click', () => { chordEditor.transposeAll(-1); if (chordEditorOpen) renderChordEditorLines(); autoSaver?.markDirty(); });
 
 $('chordDetectFillBtn').addEventListener('click', async () => {
   if (!mixer || !mixer.tracks.length) { toast('Record or import audio first.'); return; }
@@ -1379,13 +1783,41 @@ $('chordDetectFillBtn').addEventListener('click', async () => {
     else $('chordEditorStatus').textContent = `Placed ${result.applied} chord(s) on tagged lines (${result.method}).`;
     if (!chordEditorOpen) { chordEditorOpen = true; $('chordEditorPanel').style.display = 'block'; $('chordEditorToggleBtn').classList.add('on'); }
     renderChordEditorLines();
+    autoSaver?.markDirty();
   } catch (err) {
     console.error('chord auto-fill failed', err);
     $('chordEditorStatus').textContent = 'Chord detection failed — see console for details.';
   }
 });
 
-// ---------- Export ----------
+// ---------- Phase 9: Release metadata & artwork ----------
+let releaseArtworkDataUrl = null;
+function readReleaseMetadata() {
+  return normalizeReleaseMetadata({ title: $('releaseTitle')?.value || projectName, artist: $('releaseArtist')?.value, album: $('releaseAlbum')?.value, genre: $('releaseGenre')?.value, year: $('releaseYear')?.value, artwork: releaseArtworkDataUrl });
+}
+function setReleaseMetadata(meta = {}) {
+  const safe = normalizeReleaseMetadata(meta);
+  $('releaseTitle').value = safe.title || projectName || '';
+  $('releaseArtist').value = safe.artist; $('releaseAlbum').value = safe.album;
+  $('releaseGenre').value = safe.genre; $('releaseYear').value = safe.year || '';
+  releaseArtworkDataUrl = safe.artwork;
+  const preview = $('releaseArtworkPreview');
+  if (releaseArtworkDataUrl) { preview.src = releaseArtworkDataUrl; preview.hidden = false; } else { preview.removeAttribute('src'); preview.hidden = true; }
+  $('releaseMetadataStatus').textContent = 'Metadata is saved with this project.';
+}
+['releaseTitle','releaseArtist','releaseAlbum','releaseGenre','releaseYear'].forEach((id) => $(id)?.addEventListener('input', () => {
+  try { readReleaseMetadata(); $('releaseMetadataStatus').textContent = 'Metadata ready · saved with the next project save'; $('releaseMetadataStatus').dataset.tone = 'success'; autoSaver?.markDirty(); }
+  catch (err) { $('releaseMetadataStatus').textContent = err.message; $('releaseMetadataStatus').dataset.tone = 'error'; }
+}));
+$('releaseArtwork')?.addEventListener('change', async (event) => {
+  const file = event.target.files?.[0]; if (!file) return;
+  if (!['image/png','image/jpeg','image/webp'].includes(file.type) || file.size > 2 * 1024 * 1024) { event.target.value = ''; $('releaseMetadataStatus').textContent = 'Choose PNG, JPEG or WebP artwork up to 2 MB.'; $('releaseMetadataStatus').dataset.tone = 'error'; return; }
+  const reader = new FileReader(); reader.onload = () => { try { releaseArtworkDataUrl = String(reader.result); readReleaseMetadata(); setReleaseMetadata(readReleaseMetadata()); $('releaseMetadataStatus').textContent = 'Cover artwork added'; autoSaver?.markDirty(); } catch (err) { releaseArtworkDataUrl = null; $('releaseMetadataStatus').textContent = err.message; } }; reader.onerror = () => { $('releaseMetadataStatus').textContent = 'Could not read artwork file.'; }; reader.readAsDataURL(file);
+});
+$('clearReleaseArtwork')?.addEventListener('click', () => { releaseArtworkDataUrl = null; $('releaseArtwork').value = ''; setReleaseMetadata(readReleaseMetadata()); autoSaver?.markDirty(); });
+setReleaseMetadata({ title: projectName });
+
+// ---------- Professional Audio Export ----------
 function renderExportFormats() {
   const wrap = $('exportFormatList');
   wrap.innerHTML = '';
@@ -1393,11 +1825,14 @@ function renderExportFormats() {
   EXPORT_FORMATS.forEach((fmt) => {
     const available = typeof fmt.available === 'function' ? fmt.available() : fmt.available;
     const btn = document.createElement('button');
+    btn.type = 'button';
     btn.textContent = fmt.label + (fmt.roadmap ? ' 🔒' : '');
+    btn.dataset.exportFormat = fmt.id;
     btn.disabled = !available;
-    if (fmt.roadmap) btn.title = 'Roadmap — needs a bundled codec library, see README';
+    if (fmt.roadmap) btn.title = 'Not available: a verified browser FLAC encoder is not bundled.';
     btn.addEventListener('click', () => {
       selected = fmt.id;
+      wrap.dataset.selected = selected;
       wrap.querySelectorAll('button').forEach((b) => b.classList.remove('on'));
       btn.classList.add('on');
     });
@@ -1405,58 +1840,209 @@ function renderExportFormats() {
     wrap.appendChild(btn);
   });
   wrap.dataset.selected = selected;
-  wrap.addEventListener('click', (e) => { if (e.target.tagName === 'BUTTON') wrap.dataset.selected = Array.from(wrap.children).find(b => b.classList.contains('on'))?.textContent; });
 }
 renderExportFormats();
 
+// ---------- Phase 9 Prompt 05: Publishing Studio ----------
+const publishQueue = [];
+let publishQueueRunning = false;
+let publishHistory = loadPublishHistory();
+const publishSafeName = (value) => String(value || 'Untitled Song').trim().replace(/[^a-z0-9_-]+/gi, '_').replace(/^_+|_+$/g, '') || 'Untitled_Song';
+function currentPublishOptions() {
+  return { sampleRate: Number($('exportSampleRate').value), bitDepth: Number($('exportBitDepth').value), channels: $('exportChannels').value, mp3Kbps: Number($('exportMp3Bitrate').value), targetRmsDb: $('exportLoudness').value, peakCeilingDb: $('exportPeakCeiling').value };
+}
+function setPublishFormat(format) {
+  const wrap = $('exportFormatList');
+  const button = wrap.querySelector(`[data-export-format="${format}"]`);
+  if (!button || button.disabled) throw new Error(`${format.toUpperCase()} is not available in this browser.`);
+  wrap.dataset.selected = format;
+  wrap.querySelectorAll('button').forEach((item) => item.classList.toggle('on', item === button));
+}
+function applyPublishingSettings() {
+  const presetId = $('publishPreset').value;
+  const platform = $('publishPlatform').value;
+  const resolved = platform !== 'general' ? platform : presetId;
+  const preset = getPublishPreset(resolved);
+  $('exportSampleRate').value = String(preset.sampleRate);
+  $('exportBitDepth').value = String(preset.bitDepth);
+  $('exportMp3Bitrate').value = String(preset.mp3Kbps);
+  $('exportChannels').value = preset.channels;
+  $('exportLoudness').value = preset.targetRmsDb;
+  $('exportPeakCeiling').value = preset.peakCeilingDb;
+  setPublishFormat(preset.format);
+  $('publishQueueStatus').textContent = `${preset.label} settings applied`;
+}
+function renderPublishQueue() {
+  const host = $('publishQueueList'); host.replaceChildren();
+  if (!publishQueue.length) { host.textContent = 'No pending exports.'; return; }
+  publishQueue.forEach((item, index) => {
+    const row = document.createElement('div'); row.className = 'row wrap';
+    const label = document.createElement('span'); label.textContent = `${index + 1}. ${item.name} · ${item.format.toUpperCase()} · ${item.status}`;
+    row.appendChild(label);
+    if (item.status === 'failed') {
+      const retry = document.createElement('button'); retry.type = 'button'; retry.textContent = 'Retry';
+      retry.addEventListener('click', () => { item.status = 'pending'; item.error = ''; renderPublishQueue(); }); row.appendChild(retry);
+    }
+    host.appendChild(row);
+  });
+}
+function renderPublishHistory() {
+  const host = $('publishHistoryList'); host.replaceChildren();
+  if (!publishHistory.length) { host.textContent = 'No export history on this device yet.'; return; }
+  publishHistory.slice(0, 10).forEach((item) => {
+    const row = document.createElement('div'); row.className = 'row wrap';
+    const label = document.createElement('span');
+    label.textContent = `${item.name} · ${String(item.format || '').toUpperCase()} · ${item.status} · ${new Date(item.createdAt).toLocaleString()}`;
+    row.appendChild(label);
+    if (item.status === 'failed') {
+      const retry = document.createElement('button'); retry.type = 'button'; retry.textContent = 'Retry';
+      retry.addEventListener('click', () => { publishQueue.push({ id: `q-${Date.now()}-${Math.random().toString(36).slice(2,7)}`, name: item.name, format: item.format, options: item.options || currentPublishOptions(), status: 'pending', error: '' }); renderPublishQueue(); $('publishQueueStatus').textContent = 'Failed export added for retry'; }); row.appendChild(retry);
+    }
+    host.appendChild(row);
+  });
+}
+function recordPublishOutcome(entry) {
+  publishHistory = appendPublishHistory(publishHistory, entry);
+  savePublishHistory(publishHistory);
+  renderPublishHistory();
+}
+$('applyPublishPreset').addEventListener('click', () => { try { applyPublishingSettings(); } catch (error) { $('publishQueueStatus').textContent = error.message; } });
+$('runReleaseCheck').addEventListener('click', async () => {
+  const button = $('runReleaseCheck'); button.disabled = true; $('releaseCheckStatus').textContent = 'Analyzing mixdown…';
+  try {
+    if (!mixer || !mixer.tracks.length) throw new Error('Add audio tracks before running the release check.');
+    const report = analyzeExportBuffer(await mixer.renderMixdown());
+    const host = $('releaseCheckReport'); host.replaceChildren();
+    report.checks.forEach((check) => { const line = document.createElement('div'); line.className = 'row wrap'; const status = document.createElement('span'); status.className = 'badge'; status.textContent = check.status.toUpperCase(); const message = document.createElement('span'); message.textContent = check.message; line.append(status, message); host.appendChild(line); });
+    $('releaseCheckStatus').textContent = `${report.warnings} warning(s) · ${report.duration.toFixed(1)} sec · RMS ${Number.isFinite(report.rmsDbfs) ? report.rmsDbfs.toFixed(1) : '−∞'} dBFS`;
+  } catch (error) { $('releaseCheckStatus').textContent = error.message; }
+  finally { button.disabled = false; }
+});
+$('queueCurrentExport').addEventListener('click', () => {
+  const format = $('exportFormatList').dataset.selected || 'wav';
+  const name = `${publishSafeName(projectName)}.${format}`;
+  publishQueue.push({ id: `q-${Date.now()}-${Math.random().toString(36).slice(2,7)}`, name, format, options: currentPublishOptions(), status: 'pending', error: '' });
+  renderPublishQueue(); $('publishQueueStatus').textContent = `${publishQueue.length} export(s) queued`;
+});
+$('clearPublishQueue').addEventListener('click', () => { if (publishQueueRunning) return; for (let i = publishQueue.length - 1; i >= 0; i--) if (publishQueue[i].status !== 'failed') publishQueue.splice(i, 1); renderPublishQueue(); $('publishQueueStatus').textContent = 'Pending queue cleared; failed jobs retained'; });
+$('runPublishQueue').addEventListener('click', async () => {
+  if (publishQueueRunning) return;
+  if (!mixer || !mixer.tracks.length) { $('publishQueueStatus').textContent = 'Nothing to export — add audio tracks first.'; return; }
+  const pending = publishQueue.filter((item) => item.status === 'pending');
+  if (!pending.length) { $('publishQueueStatus').textContent = 'No pending exports. Retry a failed item first.'; return; }
+  publishQueueRunning = true; $('runPublishQueue').disabled = true;
+  try {
+    for (const item of pending) {
+      item.status = 'rendering'; renderPublishQueue(); $('publishQueueStatus').textContent = `Rendering ${item.name}…`;
+      const historyBase = { id: item.id, name: item.name, format: item.format, options: item.options, createdAt: new Date().toISOString() };
+      try {
+        const mixdown = await mixer.renderMixdown();
+        const encoded = await exportMixdown(mixdown, item.format, engine.ctx, item.options);
+        const metadata = readReleaseMetadata();
+        const blob = await applyAudioMetadata(encoded, item.format, metadata);
+        downloadBlob(blob, item.name);
+        item.status = 'success'; item.error = ''; recordPublishOutcome({ ...historyBase, status: 'success', size: blob.size });
+      } catch (error) {
+        item.status = 'failed'; item.error = error.message;
+        recordPublishOutcome({ ...historyBase, status: 'failed', error: error.message });
+      }
+      renderPublishQueue();
+    }
+    const failed = publishQueue.filter((item) => item.status === 'failed').length;
+    $('publishQueueStatus').textContent = failed ? `${failed} export(s) failed. Use Retry to recover.` : 'Queue completed successfully.';
+  } finally { publishQueueRunning = false; $('runPublishQueue').disabled = false; }
+});
+renderPublishQueue(); renderPublishHistory();
+
 $('exportBtn').addEventListener('click', async () => {
   if (!mixer || !mixer.tracks.length) { toast('Nothing to export — record a take first.'); return; }
-  const activeBtn = $('exportFormatList').querySelector('button.on');
-  const fmt = EXPORT_FORMATS.find((f) => activeBtn && activeBtn.textContent.startsWith(f.label)) || EXPORT_FORMATS[0];
-  $('exportStatus').textContent = 'Rendering…';
+  const formatId = $('exportFormatList').dataset.selected || 'wav';
+  const options = {
+    sampleRate: Number($('exportSampleRate').value),
+    bitDepth: Number($('exportBitDepth').value),
+    channels: $('exportChannels').value,
+    mp3Kbps: Number($('exportMp3Bitrate').value),
+    targetRmsDb: $('exportLoudness').value,
+    peakCeilingDb: $('exportPeakCeiling').value
+  };
+  $('exportBtn').disabled = true;
+  $('exportStatus').textContent = 'Rendering and encoding…';
   try {
     const mixdown = await mixer.renderMixdown();
-    const blob = await exportMixdown(mixdown, fmt.id, engine.ctx);
-    downloadBlob(blob, `${projectName.replace(/\s+/g, '_')}.${fmt.id}`);
-    $('exportStatus').textContent = 'Exported ✓';
+    const encodedBlob = await exportMixdown(mixdown, formatId, engine.ctx, options);
+    const metadata = readReleaseMetadata();
+    const blob = await applyAudioMetadata(encodedBlob, formatId, metadata);
+    const metadataNote = !['mp3','wav'].includes(formatId) && Object.values(metadata).some((v) => v && v !== null) ? ' · metadata not embedded by this browser codec' : '';
+    downloadBlob(blob, `${projectName.replace(/[^a-z0-9_-]+/gi, '_')}.${formatId}`);
+    $('exportStatus').textContent = `Exported ${(blob.size / 1024 / 1024).toFixed(2)} MB · prepared ${options.sampleRate / 1000} kHz${metadataNote}`;
   } catch (err) {
     $('exportStatus').textContent = err.message;
-  }
+  } finally { $('exportBtn').disabled = false; }
 });
 
-// ---------- Phase 7: Stems / Video / Project ZIP export ----------
+// ---------- Phase 9: Advanced batch stem export ----------
+function renderStemExportControls() {
+  const host = $('stemsTrackSelection');
+  if (!host || !mixer) return;
+  host.innerHTML = '';
+  mixer.tracks.forEach((track) => {
+    const row = document.createElement('div'); row.className = 'row wrap';
+    const include = document.createElement('input'); include.type = 'checkbox'; include.checked = true; include.dataset.stemTrack = track.id;
+    const name = document.createElement('span'); name.textContent = track.name;
+    const category = document.createElement('select'); category.dataset.stemCategory = track.id;
+    [['other','Other / unclassified'],['instrument','Instrument'],['vocal','Vocal']].forEach(([value,label]) => { const option = document.createElement('option'); option.value = value; option.textContent = label; category.appendChild(option); });
+    category.value = ['instrument','vocal','other'].includes(track.stemCategory) ? track.stemCategory : 'other';
+    category.addEventListener('change', () => { track.stemCategory = category.value; autoSaver?.markDirty(); });
+    row.append(include, name, category); host.appendChild(row);
+  });
+  if (!mixer.tracks.length) host.textContent = 'Add audio tracks to configure stems.';
+}
 $('exportStemsBtn').addEventListener('click', async () => {
   if (!mixer || !mixer.tracks.length) { toast('Nothing to export — record a take first.'); return; }
+  const button = $('exportStemsBtn');
   const fmt = $('stemsFormatSelect').value;
-  $('stemsExportStatus').textContent = 'Rendering stems…';
+  const selectedTrackIds = [...$('stemsTrackSelection').querySelectorAll('[data-stem-track]:checked')].map((el) => el.dataset.stemTrack);
+  const region = { startSec: $('stemsRegionStart').value, endSec: $('stemsRegionEnd').value };
+  const options = {
+    buses: mixer.buses, projectName, selectedTrackIds,
+    includeTrackStems: $('stemsIncludeTracks').checked,
+    includeGroupBusStems: $('stemsIncludeGroups').checked,
+    includeInstrumentStem: $('stemsIncludeInstrument').checked,
+    includeVocalStem: $('stemsIncludeVocal').checked,
+    region, namingTemplate: $('stemsNamingTemplate').value,
+    categories: Object.fromEntries(mixer.tracks.map((track) => [track.id, track.stemCategory || 'other'])),
+    audioOptions: { sampleRate: Number($('exportSampleRate').value), bitDepth: Number($('exportBitDepth').value), channels: $('exportChannels').value, mp3Kbps: Number($('exportMp3Bitrate').value), targetRmsDb: $('exportLoudness').value, peakCeilingDb: $('exportPeakCeiling').value },
+    onProgress: (done, total) => { $('stemsExportStatus').textContent = `Rendering stems… ${done}/${total}`; }
+  };
+  button.disabled = true; $('stemsExportStatus').textContent = 'Preparing batch…';
   try {
-    // Phase 10: per-track stem rendering + ZIP packing is a rarely-used,
-    // fairly heavy code path — only fetched when someone actually exports.
     const { exportStemsZip } = await import('./export/stems.js');
-    const blob = await exportStemsZip(mixer.tracks, fmt, engine.ctx, {
-      onProgress: (done, total) => { $('stemsExportStatus').textContent = `Rendering stems… ${done}/${total}`; }
-    });
-    downloadBlob(blob, `${projectName.replace(/\s+/g, '_')}_stems.zip`);
-    $('stemsExportStatus').textContent = 'Exported ✓';
+    const blob = await exportStemsZip(mixer.tracks, fmt, engine.ctx, options);
+    downloadBlob(blob, `${projectName.replace(/[^a-z0-9_-]+/gi, '_')}_stems.zip`);
+    $('stemsExportStatus').textContent = `Exported ${selectedTrackIds.length} selected track(s) · ${ (blob.size / 1024 / 1024).toFixed(2) } MB`;
   } catch (err) {
     $('stemsExportStatus').textContent = err.message;
-  }
+  } finally { button.disabled = false; }
 });
 
 $('exportVideoBtn').addEventListener('click', async () => {
   if (!mixer || !mixer.tracks.length) { toast('Nothing to export — record a take first.'); return; }
-  $('videoExportStatus').textContent = 'Rendering video…';
+  const button = $('exportVideoBtn');
+  const mode = $('videoExportMode').value;
+  button.disabled = true; $('videoExportStatus').textContent = 'Rendering video…';
   try {
     const mixdown = await mixer.renderMixdown();
-    // Phase 10: waveform-video rendering (canvas frame capture + WEBM mux)
-    // is only fetched when the Video export button is actually used.
     const { exportWaveformVideo } = await import('./export/videoExport.js');
-    const blob = await exportWaveformVideo(mixdown, engine.ctx, { title: projectName });
-    downloadBlob(blob, `${projectName.replace(/\s+/g, '_')}.webm`);
-    $('videoExportStatus').textContent = 'Exported ✓';
+    const blob = await exportWaveformVideo(mixdown, engine.ctx, {
+      title: projectName, mode, resolution: $('videoExportResolution').value,
+      fps: Number($('videoExportFps').value), tracks: mixer.tracks, lyrics: lyricsDoc.lines
+    });
+    const suffix = mode === 'timeline' ? 'timeline' : mode === 'lyrics' ? 'lyrics' : 'visualizer';
+    downloadBlob(blob, `${projectName.replace(/[^a-z0-9_-]+/gi, '_')}_${suffix}.webm`);
+    $('videoExportStatus').textContent = `Exported ${(blob.size / 1024 / 1024).toFixed(2)} MB · ${suffix}`;
   } catch (err) {
     $('videoExportStatus').textContent = err.message;
-  }
+  } finally { button.disabled = false; }
 });
 
 $('exportProjectZipBtn').addEventListener('click', async () => {
@@ -1464,143 +2050,411 @@ $('exportProjectZipBtn').addEventListener('click', async () => {
   $('projectZipExportStatus').textContent = 'Packing…';
   try {
     const project = await serializeProject();
-    const blob = buildProjectZip(project);
+    const warnings = [];
+    const blob = await buildProjectZipAsync(project, { onMissingAudio: 'skip', warnings });
     downloadBlob(blob, `${projectName.replace(/\s+/g, '_')}.rtzip`);
-    $('projectZipExportStatus').textContent = 'Exported ✓';
+    $('projectZipExportStatus').textContent = warnings.length ? `Exported, but ${warnings.length} audio file(s) were left out ⚠` : 'Exported ✓';
+    if (warnings.length) toast(`${warnings.length} audio file(s) could not be read and were left out of the export: ${warnings.map((w) => w.error).slice(0, 2).join(' ')}`, 'warning');
   } catch (err) {
     $('projectZipExportStatus').textContent = err.message;
   }
 });
 
-$('importProjectZipBtn').addEventListener('click', () => $('importProjectZipInput').click());
-$('importProjectZipInput').addEventListener('change', async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  try {
-    await ensureEngine();
-    const project = await readProjectZip(file);
-    await openProject(project);
-    await saveProject(project);
-    refreshProjectsList();
-    toast('Project imported');
-  } catch (err) {
-    toast(`Import failed: ${err.message}`);
-  }
-  e.target.value = '';
-});
-
 // ---------- Projects / autosave ----------
 $('projectNameInput').addEventListener('input', (e) => { projectName = e.target.value; });
 
-async function serializeProject() {
-  const tracks = [];
-  if (mixer) {
-    for (const t of mixer.tracks) {
-      let blobArrayBuffer = null;
-      if (t._takeBlob) blobArrayBuffer = await t._takeBlob.arrayBuffer();
-      tracks.push({ meta: t.toJSON(), blob: blobArrayBuffer, mimeType: t._takeMime || 'audio/webm' });
-    }
-  }
+// ---- change detection / save bookkeeping ----
+// `updatedAt` must mean "the music changed", so autosave only writes when the
+// saved state differs from what is already stored. The signature never encodes
+// audio: AudioBuffers are identified by a per-object token (see storage/audioAssets.js).
+const projectState = { createdAt: Date.now(), persisted: false, loading: false, lastSignature: null, lastVersionSignature: null };
+const bufferTokens = new WeakMap();
+let bufferTokenSeq = 0;
+function bufferToken(b) { if (!b) return 0; let t = bufferTokens.get(b); if (!t) { t = ++bufferTokenSeq; bufferTokens.set(b, t); } return t; }
+
+function projectSignature() {
+  const m = currentMidiStateForSave();
+  return JSON.stringify([
+    // toJSON() = lines (+timestamps) + key + chords line + inline chords (Phase 3: chords were missing here, so editing them never counted as a change)
+    projectName, readReleaseMetadata(), parseInt($('bpmSlider').value, 10), lyricsDoc.toJSON(),
+    mixer ? mixer.tracks.map((t) => [t.toJSON(), bufferToken(t.buffer)]) : [],
+    mixer ? mixer.buses.map((b) => b.toJSON()) : [],
+    timeline.view ? timeline.view.laneManager.toJSON() : pendingLaneData,
+    timeline.view ? timeline.view.loop.toJSON() : pendingLoopData,
+    m.clips.map((c) => (c.toJSON ? c.toJSON() : c)), m.currentClipId, m.drumPattern, [m.sampler.name, m.sampler.rootNote, bufferToken(m.sampler.buffer)]
+  ]);
+}
+
+function workspaceHasContent() {
+  const hasLyrics = lyricsDoc.lines.some((l) => l && typeof l.text === 'string' && l.text.trim());
+  return !!(mixer && mixer.tracks.length) || hasMidiContent(currentMidiStateForSave()) || hasLyrics;
+}
+
+async function serializeProject(savedBy = 'manual') {
+  // Every track with audio is persisted, whatever created it (recording, import,
+  // MIDI/drum bounce, AI mastering, split, merge, copy). See storage/audioAssets.js.
+  // Prompt 03: entries carry the asset's Blob (no ArrayBuffer copy); the store writes only assets it does not already hold.
+  const { audio, tracks } = mixer ? collectProjectAudioRefs(mixer.tracks) : { audio: [], tracks: [] };
+  // Hub summary extras: real waveform peaks + duration, computed cheaply from live buffers.
+  const durationSec = mixer ? projectDuration(mixer.tracks) : 0;
+  const peaks = (mixer && durationSec > 0 ? computeAudioPeaks(mixer.tracks, durationSec) : null) || computeMidiPeaks(currentMidiStateForSave().clips);
   return {
     id: projectId,
     name: projectName,
+    releaseMetadata: readReleaseMetadata(),
+    createdAt: projectState.createdAt,
     updatedAt: Date.now(),
+    savedBy,
     bpm: parseInt($('bpmSlider').value, 10),
-    lyrics: { lines: lyricsDoc.lines, key: lyricsDoc.key, chordsText: lyricsDoc.chordsText },
+    lyrics: lyricsDoc.toJSON(), // includes inline chords (lineChords); older projects simply lack the key
+    audio,
     tracks,
     buses: mixer ? mixer.buses.map((b) => b.toJSON()) : [],
     lanes: timeline.view ? timeline.view.laneManager.toJSON() : pendingLaneData,
-    loop: timeline.view ? timeline.view.loop.toJSON() : pendingLoopData
+    loop: timeline.view ? timeline.view.loop.toJSON() : pendingLoopData,
+    midi: await serializeMidiState(currentMidiStateForSave()),
+    summary: { peaks, durationSec: durationSec > 0 ? durationSec : null }
   };
 }
 
+// The one place that writes the open project to storage.
+async function persistProject(savedBy, signature = projectSignature()) {
+  const project = await serializeProject(savedBy);
+  try {
+    await saveProject(project);
+  } catch (err) {
+    // Lets the save-error classifier explain a size-related failure.
+    if (err && typeof err === 'object') { try { err.audioBytes = audioBytesOf(project); } catch (_) { /* frozen error: skip */ } }
+    throw err;
+  }
+  projectState.persisted = true;
+  projectState.lastSignature = signature;
+  return project;
+}
+function markWorkspaceClean() { projectState.lastSignature = projectState.lastVersionSignature = projectSignature(); }
+
 $('saveProjectBtn').addEventListener('click', async () => {
-  const project = await serializeProject();
-  await saveProject(project);
-  toast('Project saved');
-  refreshProjectsList();
+  // Goes through the same guarded runner as autosave, so the status badge and retry logic apply.
+  const r = await autoSaver.saveManual(() => persistProject('manual'));
+  if (r.ok) {
+    toast('Project saved', 'success');
+    if (isHomeActive()) refreshHome();
+  } else if (!r.firstInEpisode) {
+    toast(`${r.info.title}. ${r.info.message}`, 'error'); // the first failure of an episode is toasted by onFailure
+  }
 });
 
-$('newProjectBtn').addEventListener('click', () => {
-  if (!confirm('Start a new project? Unsaved changes will be lost.')) return;
+// Start a fresh, empty workspace (used by New Project and when the open project is deleted).
+function resetWorkspace({ name = DEFAULT_PROJECT_NAME, bpm = 100 } = {}) {
+  if (mixer && mixer.isPlaying) { mixer.stop(); setPlayUIState(false); }
   projectId = makeId('project');
-  projectName = 'Untitled Song';
+  projectName = name;
+  projectState.createdAt = Date.now();
+  projectState.persisted = false;
   $('projectNameInput').value = projectName;
+  setReleaseMetadata({ title: projectName });
+  $('bpmSlider').value = bpm;
+  $('bpmSlider').dispatchEvent(new Event('input'));
   if (mixer) { mixer.tracks = []; mixer.buses = []; }
-  lyricsDoc.lines = [];
+  selectedTrackId = null;
+  lyricsDoc.lines = []; lyricsDoc.key = ''; lyricsDoc.chordsText = ''; lyricsDoc.lineChords = {};
+  $('lyricsInput').value = ''; $('keyInput').value = ''; $('chordsInput').value = '';
+  applyMidiState(emptyMidiState()); // don't carry the previous project's MIDI into the new one
   timeline.view = null;
   pendingLaneData = null;
   pendingLoopData = null;
+  undoStack.past = []; undoStack.future = [];
+  $('undoBtn').disabled = true; $('redoBtn').disabled = true;
   renderTakes(); renderMixer(); renderTimeline(); renderLyricsLines();
-});
-
-let projectsFilterFavoritesOnly = false;
-
-async function refreshProjectsList() {
-  const list = $('projectsList');
-  let projects = await listProjects();
-  if (projectsFilterFavoritesOnly) projects = projects.filter((p) => !!p.favorite);
-  list.innerHTML = '';
-  $('projectsEmptyState').style.display = projects.length ? 'none' : '';
-  projects.forEach((p) => {
-    const item = document.createElement('div');
-    item.className = 'take-item';
-    item.innerHTML = `<div class="take-info"><div class="take-name">${p.favorite ? '★ ' : ''}${escapeHtml(p.name)}</div><div class="take-meta">${new Date(p.updatedAt).toLocaleString()} · ${p.tracks.length} track(s)</div></div>`;
-    const btns = document.createElement('div');
-    btns.className = 'row';
-    btns.append(
-      mkBtn('📂 Open', () => openProject(p)),
-      mkBtn(p.favorite ? '★' : '☆', async () => { await setFavorite(p.id, !p.favorite); refreshProjectsList(); }),
-      mkBtn('🕒 History', () => openVersionHistory(p)),
-      mkBtn('🗑', async () => { if (!confirm(`Delete "${p.name}"? This can't be undone.`)) return; await deleteProject(p.id); refreshProjectsList(); })
-    );
-    item.appendChild(btns);
-    list.appendChild(item);
-  });
+  markWorkspaceClean();
+  autoSaver?.reset();
 }
 
-$('showFavoritesBtn').addEventListener('click', () => {
-  projectsFilterFavoritesOnly = true;
-  $('showFavoritesBtn').classList.add('on');
-  $('showAllProjectsBtn').classList.remove('on');
-  refreshProjectsList();
+// ---------------------------------------------------------------- Project Hub
+const isHomeActive = () => $('view-home').classList.contains('active');
+const hubErr = (message) => Object.assign(new Error(message), { userMessage: message });
+function focusActiveTab() { const t = document.querySelector('#tabs button.active'); if (t) t.focus(); }
+
+// Thrown by flushCurrentProject when the user chooses to stay on the current project.
+class SwitchCancelled extends Error {}
+
+// confirmDiscard: pass true ONLY from callers that are about to REPLACE the open workspace (create /
+// open another project). Other callers (refresh Home, duplicate) just want the latest state on disk;
+// if that fails they get the original error and nothing is discarded or asked.
+async function flushCurrentProject({ confirmDiscard = false } = {}) {
+  // Leaving the open project: make sure its latest state is on disk first.
+  if (projectState.loading) return;
+  if (!projectState.persisted && !workspaceHasContent()) return;
+  const sig = projectSignature();
+  if (sig === projectState.lastSignature) return;
+  const r = await autoSaver.saveManual(() => persistProject('auto', sig));
+  if (r.ok) return;
+  if (!confirmDiscard) throw r.error;
+  // Saving failed. Previously the caller's catch block then reset the workspace, silently throwing
+  // away exactly the work that could not be saved. Ask first; default is to stay.
+  const keepGoing = await confirmDialog({
+    title: "Your latest changes couldn't be saved",
+    message: `${r.info.message} Switching projects now will discard the unsaved changes in the open project.`,
+    confirmLabel: 'Discard changes and continue'
+  });
+  if (!keepGoing) throw new SwitchCancelled('Switch cancelled: the open project has unsaved changes.');
+  projectState.lastSignature = sig; // user explicitly accepted the loss
+}
+
+async function createProject(templateId) {
+  const tpl = getTemplate(templateId);
+  hub.showLoading('Creating your project…');
+  try {
+    await flushCurrentProject({ confirmDiscard: true });
+    const existing = (await listProjectSummaries()).map((p) => p.name);
+    resetWorkspace({ name: uniqueProjectName(DEFAULT_PROJECT_NAME, existing), bpm: tpl.bpm });
+    if (tpl.instrument) {
+      // Real MIDI state: the first clip starts on the template's instrument (audio engine only, no mic).
+      await initMidiStudioOnce();
+      if (currentMidiClip) currentMidiClip.instrument = tpl.instrument;
+      syncMidiControls(); ensureLiveInstrument();
+    }
+    await persistProject('manual');       // appears on Home immediately, even while empty
+    markWorkspaceClean();
+    hub.clearStatus();
+    switchTab(tpl.tab);
+    focusActiveTab();
+    toast(`Created "${projectName}"`, 'success');
+  } catch (err) {
+    if (err instanceof SwitchCancelled) { hub.clearStatus(); return; }
+    console.error('Create project failed:', err);
+    hub.showError({ title: "Couldn't create the project", text: "ReelTape could not save the new project to this browser's storage. Your other projects are safe." });
+  }
+}
+
+// Opens a STORED project by id. Never touches the microphone.
+async function openStoredProject(id) {
+  hub.setBusy(id);
+  hub.showLoading('Opening project…');
+  const title = (hub.state.summaries.find((s) => s.id === id) || {}).name || 'project';
+  try {
+    const record = await loadProject(id);
+    if (!record) throw Object.assign(new Error('missing'), { userMessage: 'This project no longer exists.' });
+    const check = validateProjectRecord(record);
+    if (!check.ok) throw Object.assign(new Error(check.reason), { userMessage: check.reason });
+    await flushCurrentProject({ confirmDiscard: true });
+    projectState.loading = true;           // autosave must not write while the workspace is half-loaded
+    try { await openProject(record); } finally { projectState.loading = false; }
+    projectState.createdAt = record.createdAt || projectState.createdAt;
+    projectState.persisted = true;
+    markWorkspaceClean();
+    hub.clearStatus();
+    switchTab(pickLandingTab(summarizeProject(record)));
+    focusActiveTab();
+  } catch (err) {
+    if (err instanceof SwitchCancelled) { hub.clearStatus(); return; } // stay on the open project, untouched
+    console.error(`Could not open project "${title}":`, err);
+    // Whatever was half-loaded must not be saved over the stored project.
+    projectState.loading = false; projectState.persisted = false;
+    resetWorkspace();
+    hub.showError({
+      title: "Couldn't open this project",
+      text: `${err && err.userMessage ? err.userMessage : 'The project data appears to be incomplete.'} Your other projects are safe.`
+    });
+  } finally {
+    hub.setBusy(null);
+    await hub.refresh();
+    if (isHomeActive()) hub.titleEl.focus();
+  }
+}
+
+async function renameStoredProject(id) {
+  const current = hub.state.summaries.find((s) => s.id === id);
+  if (!current) throw hubErr('That project no longer exists.');
+  const name = await promptDialog({ title: 'Rename project', label: 'Project name', value: current.name, confirmLabel: 'Rename', validate: validateProjectName });
+  if (name === null || name === current.name) return;
+  if (id === projectId) {
+    // Open project: change the LIVE state so autosave cannot write the old name back.
+    projectName = name; $('projectNameInput').value = name;
+    await persistProject('manual');
+  } else {
+    await renameProject(id, name);
+  }
+  toast(`Renamed to "${name}"`, 'success');
+  await hub.refresh();
+  const card = hub.root.querySelector(`[data-id="${CSS.escape(id)}"] .project-open`);
+  if (card) card.focus();
+}
+
+async function duplicateStoredProject(id) {
+  if (id === projectId) await flushCurrentProject();    // copy what is on screen, not a 20-second-old state
+  const current = hub.state.summaries.find((s) => s.id === id);
+  const names = hub.state.summaries.map((s) => s.name);
+  const newId = await duplicateProject(id, copyName(current ? current.name : DEFAULT_PROJECT_NAME, names));
+  toast('Project duplicated', 'success');
+  await hub.refresh();
+  const card = hub.root.querySelector(`[data-id="${CSS.escape(newId)}"] .project-open`);
+  if (card) card.focus();
+}
+
+async function deleteStoredProject(id) {
+  const current = hub.state.summaries.find((s) => s.id === id);
+  const ok = await confirmDialog({
+    title: `Delete "${current ? current.name : 'this project'}"?`,
+    message: 'This permanently deletes the project, its audio, MIDI and version history from this browser. It cannot be undone. Export it first if you want to keep a copy.',
+    confirmLabel: 'Delete project', cancelLabel: 'Keep project', destructive: true
+  });
+  if (!ok) return;
+  await deleteProject(id);
+  if (id === projectId) { projectState.persisted = false; resetWorkspace(); }  // otherwise autosave would bring it back
+  if ($('versionHistoryPanel').open && $('versionHistoryPanel').dataset.projectId === id) $('versionHistoryPanel').close();
+  toast('Project deleted', 'success');
+  await hub.refresh();
+  hub.focusFirst();
+}
+
+async function exportStoredProject(id) {
+  // The open project is exported live; others from their stored record (same buildProjectZip path as Export > Project).
+  const record = id === projectId ? await serializeProject('manual') : await loadProject(id);
+  if (!record) throw hubErr('That project no longer exists.');
+  const warnings = [];
+  const blob = await buildProjectZipAsync(record, { onMissingAudio: 'skip', warnings });
+  downloadBlob(blob, `${(record.name || 'project').replace(/[^\p{L}\p{N}_-]+/gu, '_')}.rtzip`);
+  if (warnings.length) toast(`Exported, but ${warnings.length} damaged audio file(s) were left out: ${warnings.map((w) => w.error).slice(0, 2).join(' ')}`, 'warning');
+  else toast('Project exported', 'success');
+}
+
+// Import adds the project to this browser's library and leaves you on Home (it is NOT opened
+// automatically). Nothing is decoded here, so no audio engine is needed and import is fast;
+// audio problems are reported per track when the project is opened.
+async function importProjectFile(file) {
+  hub.setBusy('import');
+  hub.showLoading('Importing project…');
+  try {
+    const project = await readProjectZip(file, { lazy: true }); // audio stays on disk as Blob slices; verified while it is stored
+    const check = validateProjectRecord(project);
+    if (!check.ok) throw Object.assign(new Error(check.reason), { userMessage: check.reason });
+    // Never overwrite silently: if a project with this id exists, import as a copy.
+    const existing = await listProjectSummaries();
+    const names = existing.map((p) => p.name);
+    let asCopy = false;
+    if (existing.some((p) => p.id === project.id)) {
+      project.id = makeId('project'); project.name = copyName(project.name || DEFAULT_PROJECT_NAME, names); asCopy = true;
+    }
+    const nameCheck = validateProjectName(project.name);
+    project.name = nameCheck.ok ? nameCheck.value : uniqueProjectName(DEFAULT_PROJECT_NAME, names);
+    project.favorite = false; project.savedBy = 'manual';
+    project.createdAt = Date.now(); project.updatedAt = Date.now();   // when it was added to this library
+    // An imported file is external data: if one of its audio ids clashes with DIFFERENT audio already stored,
+    // that audio is stored under a new content-derived id instead of the import failing or reusing the wrong bytes.
+    const idReport = { remapped: [] };
+    await saveProject(project, { onConflict: 'remap', report: idReport });
+    if (idReport.remapped.length) console.info('Imported audio stored under new ids:', idReport.remapped);
+    hub.clearStatus();
+    toast(asCopy ? `Imported as "${project.name}" — a project with the same ID already exists` : `Imported "${project.name}"`, 'success');
+    hub.setBusy(null);
+    await hub.refresh();
+    const card = hub.root.querySelector(`[data-id="${CSS.escape(project.id)}"] .project-open`);
+    if (card) card.focus();
+  } catch (err) {
+    console.error('Import failed:', err);
+    const clear = err && (err.userMessage || (['ZipFormatError', 'AssetError', 'ZipLimitError'].includes(err.name) ? err.message : null));
+    hub.showError({ title: "Couldn't import this file", text: `${clear || 'It does not look like a valid ReelTape project (.rtzip).'} Your existing projects are safe.` });
+  } finally {
+    hub.setBusy(null);
+    await hub.refresh();
+  }
+}
+
+async function toggleFavoriteStored(id) {
+  const s = hub.state.summaries.find((x) => x.id === id);
+  await setFavorite(id, !(s && s.favorite));
+  await hub.refresh();
+}
+
+const hub = new ProjectHub($('homeHub'), {
+  listSummaries: listProjectSummaries,
+  newProject: createProject,
+  open: openStoredProject,
+  rename: renameStoredProject,
+  duplicate: duplicateStoredProject,
+  remove: deleteStoredProject,
+  exportProject: exportStoredProject,
+  toggleFavorite: toggleFavoriteStored,
+  importFile: importProjectFile,
+  history: async (id) => { const s = hub.state.summaries.find((x) => x.id === id); if (s) await openVersionHistory(s); }
 });
-$('showAllProjectsBtn').addEventListener('click', () => {
-  projectsFilterFavoritesOnly = false;
-  $('showAllProjectsBtn').classList.add('on');
-  $('showFavoritesBtn').classList.remove('on');
-  refreshProjectsList();
-});
+// Entering Home first saves the open project (no-op if unchanged), so the Hub never
+// shows stale metadata for the project you were just working on.
+async function refreshHome() {
+  try { await flushCurrentProject(); } catch (err) { console.warn('Could not flush the open project before refreshing Home:', err); }
+  return hub.refresh();
+}
+
+// Safety net for "Restore version": the project's CURRENT state is saved as a version before anything
+// is replaced. If the open workspace is a different project, its unsaved work is flushed first,
+// because opening the restored project replaces the workspace.
+async function snapshotBeforeRestore(targetId) {
+  if (projectId === targetId && (projectState.persisted || workspaceHasContent())) {
+    const current = await persistProject('pre-restore');   // includes unsaved edits
+    await saveVersionSnapshot(current);
+    return;
+  }
+  if (workspaceHasContent() && (!projectState.persisted || projectSignature() !== projectState.lastSignature)) {
+    await persistProject('auto');
+  }
+  const stored = await loadProject(targetId);
+  if (stored) await saveVersionSnapshot(stored);
+}
 
 async function openVersionHistory(project) {
   const versions = await listVersionsForProject(project.id);
   $('versionHistoryProjectName').textContent = project.name;
+  $('versionHistoryPanel').dataset.projectId = project.id;
   const list = $('versionHistoryList');
-  list.innerHTML = '';
+  list.textContent = '';
   if (!versions.length) {
-    list.innerHTML = '<div class="empty-state">No saved versions yet — versions are captured automatically every few minutes while you work.</div>';
+    list.appendChild(emptyState({ title: 'No saved versions yet', text: 'Versions are captured automatically every few minutes while you work and something has changed.' }));
   } else {
     versions.forEach((v) => {
       const item = document.createElement('div');
       item.className = 'take-item';
-      item.innerHTML = `<div class="take-info"><div class="take-name">${new Date(v.snapshotAt).toLocaleString()}</div><div class="take-meta">${v.tracks.length} track(s)</div></div>`;
+      const info = document.createElement('div'); info.className = 'take-info';
+      const nm = document.createElement('div'); nm.className = 'take-name'; nm.textContent = new Date(v.snapshotAt).toLocaleString();
+      const meta = document.createElement('div'); meta.className = 'take-meta'; meta.textContent = `${v.tracks.length} track(s)`;
+      info.append(nm, meta); item.appendChild(info);
       const btns = document.createElement('div');
       btns.className = 'row';
       btns.append(mkBtn('⏪ Restore', async () => {
-        if (!confirm('Restore this version? Your current unsaved state in the editor will be replaced.')) return;
-        const full = await loadVersion(v.versionId);
-        await openProject(full);
-        await saveProject(full);
-        $('versionHistoryPanel').style.display = 'none';
-        toast('Version restored');
+        const ok = await confirmDialog({ title: 'Restore this version?', message: `The project "${project.name}" will be replaced by its state from ${new Date(v.snapshotAt).toLocaleString()}. Your current state is saved as a version first, so you can switch back.`, confirmLabel: 'Restore version' });
+        if (!ok) return;
+        projectState.loading = true; // autosave must not run while the swap is in progress
+        let result;
+        try {
+          result = await restoreVersionSafely({
+            projectId: project.id,
+            versionId: v.versionId,
+            loadVersion,
+            validate: validateProjectRecord,
+            prepare: (p) => prepareProject(p, { strict: true }),
+            snapshotCurrent: () => snapshotBeforeRestore(project.id),
+            commit: (prepared) => commitProject(prepared),
+            persist: async (p) => {
+              projectState.createdAt = p.createdAt || projectState.createdAt;
+              const r = await autoSaver.saveManual(() => persistProject('manual'));
+              if (!r.ok) throw r.error;
+              markWorkspaceClean();
+            }
+          });
+        } finally { projectState.loading = false; }
+        if (!result.ok) { toast(result.message, 'error'); return; } // panel stays open; current project untouched
+        $('versionHistoryPanel').close();
+        switchTab('mixer');
+        toast(result.message, result.persisted ? 'success' : 'warning');
+        await hub.refresh();
       }));
       item.appendChild(btns);
       list.appendChild(item);
     });
   }
-  $('versionHistoryPanel').style.display = 'block';
+  if (!$('versionHistoryPanel').open) $('versionHistoryPanel').showModal();   // native modal: focus trap, Esc, focus restore
 }
-$('closeVersionHistoryBtn').addEventListener('click', () => { $('versionHistoryPanel').style.display = 'none'; });
+$('closeVersionHistoryBtn').addEventListener('click', () => $('versionHistoryPanel').close());
 
 $('backupAllBtn').addEventListener('click', async () => {
   $('backupStatus').textContent = 'Backing up…';
@@ -1608,9 +2462,10 @@ $('backupAllBtn').addEventListener('click', async () => {
     // Phase 10: the whole-library backup ZIP builder is only fetched when
     // someone actually presses "Backup all".
     const { exportFullBackup } = await import('./storage/backup.js');
-    const blob = await exportFullBackup();
+    const blob = await exportFullBackup({ onProgress: (p) => { $('backupStatus').textContent = `Backing up ${p.done}/${p.total}…`; } });
     downloadBlob(blob, `reeltape_backup_${new Date().toISOString().slice(0, 10)}.zip`);
-    $('backupStatus').textContent = 'Backed up ✓';
+    $('backupStatus').textContent = blob.warnings && blob.warnings.length ? `Backed up, ${blob.warnings.length} damaged audio file(s) left out ⚠` : 'Backed up ✓';
+    if (blob.warnings && blob.warnings.length) toast(`Backup finished, but ${blob.warnings.length} damaged audio file(s) could not be included (listed in backup-warnings.json).`, 'warning');
   } catch (err) {
     $('backupStatus').textContent = err.message;
   }
@@ -1622,69 +2477,236 @@ $('restoreAllInput').addEventListener('change', async (e) => {
   $('backupStatus').textContent = 'Restoring…';
   try {
     const { importFullBackup } = await import('./storage/backup.js');
-    const count = await importFullBackup(file);
-    $('backupStatus').textContent = `Restored ${count} project(s) ✓`;
-    refreshProjectsList();
+    const { restored, failed } = await importFullBackup(file, { onProgress: (p) => { $('backupStatus').textContent = `Restoring ${p.done}/${p.total}…`; } });
+    $('backupStatus').textContent = failed.length ? `Restored ${restored}; ${failed.length} could not be restored ⚠` : `Restored ${restored} project(s) ✓`;
+    if (failed.length) toast(`${failed.length} project(s) in the backup could not be restored (${failed.map((x) => x.name).slice(0, 3).join(', ')}). The others were restored.`, 'warning');
+    refreshHome();
+    refreshStorageReport();
   } catch (err) {
     $('backupStatus').textContent = err.message;
   }
   e.target.value = '';
 });
 
-async function openProject(project) {
-  await ensureEngine();
-  projectId = project.id;
-  projectName = project.name;
-  $('projectNameInput').value = projectName;
-  $('bpmSlider').value = project.bpm || 100;
-  $('bpmSlider').dispatchEvent(new Event('input'));
+// ---------- Storage panel + startup maintenance (Prompt 03) ----------
+const mb = (n) => `${(n / 1048576).toFixed(n >= 10485760 ? 0 : 1)} MB`;
+async function refreshStorageReport() {
+  try {
+    const r = await getStorageReport();
+    const m = getMigrationStatus();
+    const parts = [`Audio in use: ${mb(r.referencedBytes)}`];
+    if (r.unreferencedBytes) parts.push(`${mb(r.unreferencedBytes)} unused (can be freed)`);
+    if (r.assets.staging) parts.push(`${r.assets.staging} unfinished write(s) (cleaned automatically)`);
+    if (r.estimate && r.estimate.quota) parts.push(`browser storage ${mb(r.estimate.usage)} of ${mb(r.estimate.quota)}${r.estimate.persisted === true ? ', persistent' : r.estimate.persisted === false ? ', not persistent' : ''}`);
+    const legacy = r.projects.legacy + r.versions.legacy;
+    if (m.state === 'running') parts.push(`upgrading storage format: ${m.done}/${m.total}`);
+    else if (legacy) parts.push(`${legacy} older saved item(s) not upgraded yet${m.failed.length ? ` (${m.failed.length} failed, they still open normally)` : ''}`);
+    $('storageSummary').textContent = parts.join(' · ');
+  } catch (err) { console.warn('Storage report failed', err); $('storageSummary').textContent = "Couldn't read storage details."; }
+}
+$('storageCleanBtn').addEventListener('click', async () => {
+  $('storageStatus').textContent = 'Cleaning…';
+  try {
+    const s = await collectGarbage({ stagingTtlMs: 10 * 60 * 1000 });
+    $('storageStatus').textContent = s.errors.length ? `Freed ${mb(s.deletedBytes)}; some cleanup failed ⚠` : `Freed ${mb(s.deletedBytes)} ✓`;
+  } catch (err) { $('storageStatus').textContent = err.message; }
+  refreshStorageReport();
+});
+function renderCompatibilityReport() {
+  const host = $('compatibilityReport');
+  if (!host) return;
+  const report = getCompatibilityReport();
+  const label = { available: 'Available', limited: 'Limited', unavailable: 'Unavailable' };
+  const rows = report.rows.map((row) => `
+    <div class="row wrap" style="justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid var(--border,rgba(255,255,255,.08));">
+      <div style="min-width:0;flex:1;"><strong>${escapeHtml(row.name)}</strong><div class="text-secondary" style="font-size:12px;">${escapeHtml(row.detail)}</div></div>
+      <span class="badge">${label[row.status]}</span>
+    </div>`).join('');
+  host.innerHTML = `<p class="text-secondary" style="margin:0 0 8px;">${escapeHtml(report.browser)} · ${escapeHtml(report.os)} · ${report.secureContext ? 'Secure context' : 'Not a secure context'}</p>${rows}<p class="text-secondary" style="font-size:11px;margin:8px 0 0;">This is a live API capability check, not a certification of every device/browser combination. Permission, hardware, codec and OS policy can still affect behavior.</p>`;
+}
+$('compatibilityRefreshBtn').addEventListener('click', renderCompatibilityReport);
 
-  mixer.tracks = [];
-  mixer.buses = (project.buses || []).map((b) => Bus.fromJSON(b));
-  for (const t of project.tracks) {
-    if (!t.blob) continue;
-    const buffer = await engine.ctx.decodeAudioData(t.blob.slice(0));
-    const track = new Track({ name: t.meta.name, buffer });
-    Object.assign(track, t.meta, { buffer });
+$('storageCheckBtn').addEventListener('click', async () => {
+  $('storageStatus').textContent = 'Checking…';
+  try {
+    const res = await verifyAllAssets({ onProgress: (p) => { $('storageStatus').textContent = `Checking ${p.done}/${p.total}…`; } });
+    if (!res.damaged.length) { $('storageStatus').textContent = `All ${res.checked} audio file(s) are intact ✓`; return; }
+    const names = new Map((await listProjectSummaries()).map((p) => [p.id, p.name]));
+    const affected = new Set();
+    for (const d of res.damaged) { const o = await findAssetOwners(d.id); [...o.projects, ...o.versions.map((v) => v.split('__')[0])].forEach((id) => affected.add(names.get(id) || id)); }
+    $('storageStatus').textContent = `${res.damaged.length} damaged audio file(s) ⚠`;
+    toast(`${res.damaged.length} damaged audio file(s) found, used by: ${[...affected].slice(0, 4).join(', ')}. Export what still works, or restore an older version.`, 'warning');
+  } catch (err) { $('storageStatus').textContent = err.message; }
+});
+async function startStorageMaintenance() {
+  try { await recoverStorage(); } catch (err) { console.warn('Storage recovery failed (will retry next start):', err); }
+  try {
+    const result = await migrateAllPending({
+      onProgress: () => refreshStorageReport(),
+      shouldWait: () => !!(takeRecorderHolder.current && takeRecorderHolder.current.recording) // never compete with a live recording
+    });
+    if (result.migrated) toast(`Upgraded ${result.migrated} saved item(s) to the new audio storage.`, 'success');
+    if (result.failed.length) toast(`${result.failed.length} older saved item(s) could not be upgraded yet. They still open normally; ReelTape will try again next time.`, 'warning');
+  } catch (err) { console.warn('Storage upgrade failed:', err); }
+  refreshStorageReport();
+}
+setTimeout(startStorageMaintenance, 3000); // after first paint; the Hub never waits for it
+document.querySelector('#tabs button[data-tab="projects"]').addEventListener('click', () => refreshStorageReport());
+
+// Opening/restoring is split in two so a failure can never leave a half-loaded workspace:
+//  - prepareProject: everything that can fail or take time (audio decode, buses, MIDI, lyrics
+//    validation) is built OFF TO THE SIDE. The live workspace is not touched.
+//  - commitProject: swaps the prepared state in synchronously and rolls back if anything throws.
+async function prepareProject(project, { strict = false } = {}) {
+  await ensureAudio();
+  const buses = (project.buses || []).map((b) => Bus.fromJSON(b));
+  // A track whose audio is missing/corrupt is reported, never silently dropped,
+  // and never prevents the rest of the project from loading.
+  const { tracks: restoredTracks, failed } = await restoreProjectTracks(project, (ab) => engine.ctx.decodeAudioData(ab));
+  // Restoring a VERSION replaces good live state, so it must not proceed with missing audio.
+  if (strict && failed.length) throw new Error(describeFailedTracks(failed));
+  const tracks = restoredTracks.map(({ meta, buffer }) => {
+    const track = new Track({ name: meta.name, buffer });
+    Object.assign(track, meta, { buffer });
     track.restoreAutomation(); // turn saved plain-object lanes back into AutomationLane instances
-    mixer.addTrack(track);
-  }
-  lyricsDoc.lines = project.lyrics.lines || [];
-  lyricsDoc.key = project.lyrics.key || '';
-  lyricsDoc.chordsText = project.lyrics.chordsText || '';
-  $('keyInput').value = lyricsDoc.key;
-  $('chordsInput').value = lyricsDoc.chordsText;
-  renderLyricsLines();
-
-  // Lanes/groups/loop restore into whatever timeline view exists next; if the
-  // timeline tab hasn't been opened yet this session, stash it for when it is.
-  pendingLaneData = project.lanes || null;
-  pendingLoopData = project.loop || null;
-  timeline.view = null;
-
-  renderTakes(); renderMixer(); renderTimeline();
-  switchTab('mixer');
-  toast('Project loaded');
+    return track;
+  });
+  const lyrics = sanitizeLyricsState(project.lyrics); // older projects: no lineChords -> {}
+  // MIDI clips / drum pattern / sampler. Older projects have no `midi` field
+  // and load with safe empty defaults; a sampler decode failure never blocks
+  // opening the project.
+  const midiState = await deserializeMidiState(project.midi, {
+    decodeAudio: (buf) => engine.ctx.decodeAudioData(buf),
+    bpm: project.bpm || 100
+  });
+  return { project, buses, tracks, failed, lyrics, midiState };
 }
 
-const autoSaver = new AutoSaver(() => null); // placeholder swapped below (needs async snapshot)
-autoSaver.saveNow = async function () {
-  if (!mixer || !mixer.tracks.length) return;
-  const project = await serializeProject();
-  await saveProject(project);
-  this.lastSavedAt = project.updatedAt;
-  $('autosaveStatus').textContent = `Autosaved ${new Date(project.updatedAt).toLocaleTimeString()}`;
-};
-autoSaver.saveVersionNow = async function () {
-  if (!mixer || !mixer.tracks.length) return;
-  const project = await serializeProject();
-  await saveProject(project);
-  await saveVersionSnapshot(project);
-  this.lastSavedAt = project.updatedAt;
-  this.lastVersionAt = project.updatedAt;
-  $('autosaveStatus').textContent = `Autosaved + version saved ${new Date(project.updatedAt).toLocaleTimeString()}`;
-};
+function captureWorkspace() {
+  return {
+    projectId, projectName, bpm: $('bpmSlider').value, tracks: mixer.tracks, buses: mixer.buses,
+    lyrics: { lines: lyricsDoc.lines, key: lyricsDoc.key, chordsText: lyricsDoc.chordsText, lineChords: lyricsDoc.lineChords },
+    inputs: { name: $('projectNameInput').value, lyrics: $('lyricsInput').value, key: $('keyInput').value, chords: $('chordsInput').value },
+    releaseMetadata: readReleaseMetadata(),
+    midi: currentMidiStateForSave(), pendingLaneData, pendingLoopData, timelineView: timeline.view
+  };
+}
+
+function rollbackWorkspace(prev) {
+  try {
+    projectId = prev.projectId; projectName = prev.projectName;
+    $('projectNameInput').value = prev.inputs.name;
+    setReleaseMetadata(prev.releaseMetadata);
+    $('bpmSlider').value = prev.bpm; $('bpmSlider').dispatchEvent(new Event('input'));
+    mixer.tracks = prev.tracks; mixer.buses = prev.buses;
+    Object.assign(lyricsDoc, prev.lyrics);
+    $('lyricsInput').value = prev.inputs.lyrics; $('keyInput').value = prev.inputs.key; $('chordsInput').value = prev.inputs.chords;
+    applyMidiState(prev.midi);
+    pendingLaneData = prev.pendingLaneData; pendingLoopData = prev.pendingLoopData; timeline.view = prev.timelineView;
+    renderLyricsLines(); renderTakes(); renderMixer(); renderTimeline();
+  } catch (e) { console.error('Rollback after a failed project load also failed:', e); }
+}
+
+function commitProject(prepared) {
+  const { project, buses, tracks, lyrics, midiState } = prepared;
+  const prev = captureWorkspace();
+  try {
+    if (mixer.isPlaying) { mixer.stop(); setPlayUIState(false); } // don't leave the old project sounding
+    projectId = project.id;
+    projectName = project.name;
+    $('projectNameInput').value = projectName;
+    setReleaseMetadata(project.releaseMetadata || { title: projectName });
+    $('bpmSlider').value = project.bpm || 100;
+    $('bpmSlider').dispatchEvent(new Event('input'));
+
+    mixer.tracks = [];
+    mixer.buses = buses;
+    tracks.forEach((t) => mixer.addTrack(t));
+
+    lyricsDoc.lines = lyrics.lines;
+    lyricsDoc.key = lyrics.key;
+    lyricsDoc.chordsText = lyrics.chordsText;
+    lyricsDoc.lineChords = lyrics.lineChords; // inline chords restored (Phase 3)
+    // The editor fields must mirror the opened project; otherwise Edit shows stale/empty text and
+    // "Reading mode" would overwrite the project's lyrics with it.
+    $('lyricsInput').value = lyricsDoc.lines.map((l) => l.text).join('\n');
+    $('keyInput').value = lyricsDoc.key; $('chordsInput').value = lyricsDoc.chordsText;
+    if (chordEditorOpen) renderChordEditorLines();
+    renderLyricsLines();
+
+    applyMidiState(midiState);
+
+    // Lanes/groups/loop restore into whatever timeline view exists next; if the
+    // timeline tab hasn't been opened yet this session, stash it for when it is.
+    pendingLaneData = project.lanes || null;
+    pendingLoopData = project.loop || null;
+    timeline.view = null;
+
+    renderTakes(); renderMixer(); renderTimeline();
+  } catch (err) {
+    rollbackWorkspace(prev);
+    throw err;
+  }
+  autoSaver?.reset();
+}
+
+async function openProject(project) {
+  const prepared = await prepareProject(project);
+  commitProject(prepared);
+  if (prepared.midiState.warnings.length) toast(prepared.midiState.warnings[0], 'warning');
+  if (prepared.lyrics.repairs.length) {
+    console.warn('Lyrics data repaired on open:', prepared.lyrics.repairs);
+    toast(`Some lyrics or chord data was damaged and repaired (${prepared.lyrics.repairs.length} item${prepared.lyrics.repairs.length > 1 ? 's' : ''}).`, 'warning');
+  }
+  switchTab('mixer');
+  if (prepared.failed.length) { console.warn('Tracks not restored:', prepared.failed); toast(describeFailedTracks(prepared.failed), 'warning'); }
+  else toast('Project loaded');
+}
+
+// Autosave only writes when something actually changed (so "Edited …" stays truthful and
+// IndexedDB is not rewritten every 20 s), and never while a project is being loaded.
+// Phase 3 (Task 5): all of it runs inside AutoSaver's guarded runner, so a failure is caught,
+// classified, shown in the save status, retried with backoff and can never be an unhandled rejection.
+// A task returns the saved project, null when there is nothing to save, or { busy: true } to decline.
+autoSaver = new AutoSaver(() => null, {
+  tasks: {
+    save: async () => {
+      if (projectState.loading) return { busy: true };
+      if (!projectState.persisted && !workspaceHasContent()) return null;
+      const sig = projectSignature();
+      if (sig === projectState.lastSignature) return null;
+      return persistProject('auto', sig);
+    },
+    saveVersion: async () => {
+      if (projectState.loading) return { busy: true };
+      if (!projectState.persisted && !workspaceHasContent()) return null;
+      const sig = projectSignature();
+      if (sig === projectState.lastVersionSignature) return null;   // no new snapshot for an unchanged project
+      const project = await persistProject('auto', sig);
+      await saveVersionSnapshot(project);
+      projectState.lastVersionSignature = sig;
+      return project;
+    }
+  },
+  onStatus: renderSaveStatus,
+  onFailure: (info, { firstInEpisode }) => { if (firstInEpisode) toast(`${info.title}. ${info.message}`, 'error'); },
+  onRecovered: () => toast('Saving works again. Your project is saved.', 'success')
+});
+function renderSaveStatus(status) {
+  const d = describeSaveStatus(status);
+  [$('autosaveStatus'), $('saveIndicator')].forEach((el) => {
+    el.textContent = d.text; el.dataset.tone = d.tone;
+    el.title = status.error ? status.error.message : (status.persistent === false ? 'Browser storage is not marked persistent; it could be cleared under storage pressure.' : '');
+  });
+  $('saveIndicator').hidden = !d.text;
+  $('saveRetryBtn').hidden = status.state !== 'error';
+}
+$('saveRetryBtn').addEventListener('click', async () => {
+  const r = await autoSaver.retryNow();
+  if (r.ok) toast('Project saved', 'success');
+});
 autoSaver.start();
+
 
 // ---------- Undo / redo ----------
 function pushUndoSnapshot() {
@@ -1718,15 +2740,8 @@ installShortcuts({
 });
 
 // ---------- Toast ----------
-let toastTimer = null;
-function toast(msg) {
-  let el = document.querySelector('.toast');
-  if (!el) { el = document.createElement('div'); el.className = 'toast'; document.body.appendChild(el); }
-  el.textContent = msg;
-  el.style.display = 'block';
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.style.display = 'none'; }, 2600);
-}
+// Unified feedback (src/ui/ds/toast.js): toast(message, type?) with type info|success|warning|error.
+function toast(msg, type = 'info') { showToast(msg, { type }); }
 
 // ==================== MIDI Studio (Phase 4) ====================
 let midiClips = [];
@@ -1738,6 +2753,10 @@ let liveInstrument = null;
 let liveInstrumentType = null;
 let samplerBuffer = null;
 let samplerRoot = 60;
+let samplerStart = 0;
+let samplerEnd = 1;
+let samplerName = '';
+let midiTimeSignature = [4, 4];
 let midiRecorder = new MidiRecorder();
 let midiInputManager = null;
 let drumPattern = new DrumPattern();
@@ -1749,8 +2768,68 @@ function currentMidiBpm() {
   return metronome ? metronome.bpm : parseInt($('bpmSlider') ? $('bpmSlider').value : '100', 10);
 }
 
+// ---- MIDI project state (saved/restored with the project) ----
+function currentMidiStateForSave() {
+  return {
+    clips: midiClips,
+    currentClipId: currentMidiClip ? currentMidiClip.id : null,
+    drumPattern,
+    timeSignature: midiTimeSignature,
+    sampler: { buffer: samplerBuffer, rootNote: samplerRoot, start: samplerStart, end: samplerEnd, name: samplerName }
+  };
+}
+
+// Replaces the in-memory MIDI state (project open / new project) and, if the
+// MIDI Studio UI already exists, refreshes it to match.
+function applyMidiState(state) {
+  if (midiPlayer) midiPlayer.stop();
+  if (stepSequencer) stepSequencer.stop();
+  if (liveInstrument && liveInstrument.allNotesOff) liveInstrument.allNotesOff();
+  liveInstrument = null; liveInstrumentType = null;
+
+  midiClips = state.clips;
+  currentMidiClip = midiClips.find((c) => c.id === state.currentClipId) || midiClips[0] || null;
+  drumPattern = state.drumPattern;
+  midiTimeSignature = state.timeSignature || [4, 4];
+  samplerBuffer = state.sampler.buffer;
+  samplerRoot = state.sampler.rootNote;
+  samplerStart = state.sampler.start ?? 0;
+  samplerEnd = state.sampler.end ?? 1;
+  samplerName = state.sampler.name;
+
+  if (!midiStudioInited) return; // UI is built lazily from this state on first open
+  if (!currentMidiClip) addNewMidiClip();
+  else { pianoRoll.setClip(currentMidiClip); renderMidiClipSelect(); }
+  stepSequencer.pattern = drumPattern;
+  syncMidiControls();
+  renderDrumGrid();
+  ensureLiveInstrument();
+}
+
+function syncMidiControls() {
+  if (currentMidiClip) {
+    const sel = $('midiInstrumentSelect');
+    if ([...sel.options].some((o) => o.value === currentMidiClip.instrument)) sel.value = currentMidiClip.instrument;
+  }
+  const isSampler = $('midiInstrumentSelect').value === 'sampler';
+  $('midiSamplerFile').style.display = isSampler ? '' : 'none';
+  $('midiSamplerLoadBtn').style.display = isSampler ? '' : 'none';
+  $('midiSamplerName').textContent = samplerName || '';
+  $('midiSampleStart').value = String(samplerStart);
+  $('midiSampleEnd').value = String(samplerEnd);
+  const synth = currentMidiClip?.metadata?.synthOptions || {};
+  $('midiWaveSelect').value = synth.wave || 'sawtooth';
+  $('midiFilterCutoff').value = String(synth.filterHz ?? 3500);
+  $('midiAttack').value = String(synth.envelope?.attack ?? 0.005);
+  $('midiDecay').value = String(synth.envelope?.decay ?? 0.12);
+  $('midiSustain').value = String(synth.envelope?.sustain ?? 0.65);
+  $('midiRelease').value = String(synth.envelope?.release ?? 0.25);
+  const stepsSel = $('drumStepsSelect');
+  if ([...stepsSel.options].some((o) => o.value === String(drumPattern.steps))) stepsSel.value = String(drumPattern.steps);
+}
+
 async function initMidiStudioOnce() {
-  await ensureEngine();
+  await ensureAudio();
   if (midiStudioInited) { renderMidiClipSelect(); renderDrumGrid(); return; }
   midiStudioInited = true;
 
@@ -1772,6 +2851,7 @@ async function initMidiStudioOnce() {
 
   setupMidiHardwareInput();
   bindMidiStudioControls();
+  syncMidiControls(); // reflect restored project state (instrument, sampler name, steps)
   ensureLiveInstrument();
   renderMidiClipSelect();
   renderDrumGrid();
@@ -1785,9 +2865,10 @@ function ensureLiveInstrument() {
     const s = new Sampler(engine.ctx, mixer.master);
     s.buffer = samplerBuffer;
     s.rootNote = samplerRoot;
+    s.setRegion(samplerStart, samplerEnd);
     liveInstrument = s;
   } else {
-    liveInstrument = createInstrument(type, engine.ctx, mixer.master);
+    liveInstrument = createInstrument(type, engine.ctx, mixer.master, currentMidiClip?.metadata?.synthOptions || {});
   }
   liveInstrumentType = type;
   return liveInstrument;
@@ -1818,6 +2899,11 @@ function setupMidiHardwareInput() {
     if (!ok) return;
     const names = midiInputManager.listInputs().map((i) => i.name);
     $('midiHardwareStatus').textContent = names.length ? `MIDI in: ${names.join(', ')}` : 'No MIDI devices connected';
+  }).catch((err) => {
+    // Web MIDI permission denied/unavailable must not surface as an unhandled rejection;
+    // the on-screen keyboard, piano roll and drum machine work without hardware.
+    console.warn('Web MIDI unavailable:', err);
+    $('midiHardwareStatus').textContent = 'MIDI device access not granted — on-screen keyboard still works';
   });
 }
 
@@ -1831,7 +2917,8 @@ function addNewMidiClip() {
 
 function renderMidiClipSelect() {
   const sel = $('midiClipSelect');
-  sel.innerHTML = midiClips.map((c) => `<option value="${c.id}">${c.name}</option>`).join('');
+  // Clip names/ids are user- or import-controlled: escape (text AND attribute context).
+  sel.innerHTML = midiClipOptionsHtml(midiClips);
   if (currentMidiClip) sel.value = currentMidiClip.id;
 }
 
@@ -1860,6 +2947,17 @@ function renderDrumGrid() {
       cell.className = 'drum-step' + (drumPattern.tracks[pad][i] ? ' on' : '') + (i % 4 === 0 ? ' beat' : '');
       cell.dataset.pad = pad;
       cell.dataset.step = String(i);
+      cell.title = `Velocity: ${Math.round((drumPattern.velocities?.[pad]?.[i] ?? 0.9) * 100)}% (right-click to edit)`;
+      cell.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        const current = drumPattern.velocities?.[pad]?.[i] ?? 0.9;
+        const value = window.prompt('Step velocity (1–127)', String(Math.round(current * 127)));
+        if (value === null || value.trim() === '') return;
+        const parsed = Number(value);
+        if (!Number.isFinite(parsed) || parsed < 1 || parsed > 127) { toast('Velocity must be between 1 and 127.', 'warning'); return; }
+        drumPattern.setVelocity(pad, i, parsed / 127);
+        cell.title = `Velocity: ${Math.round(parsed / 127 * 100)}% (right-click to edit)`;
+      });
       cell.addEventListener('click', () => {
         drumPattern.toggle(pad, i);
         cell.classList.toggle('on');
@@ -1880,6 +2978,39 @@ function bindMidiStudioControls() {
   midiControlsBound = true;
 
   $('midiClipSelect').addEventListener('change', (e) => selectMidiClip(e.target.value));
+  $('midiImportBtn').addEventListener('click', () => $('midiImportFile').click());
+  $('midiImportFile').addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    try {
+      const imported = importStandardMidiFile(await file.arrayBuffer());
+      if (!imported.clips.length) throw new Error('No playable note tracks were found in this MIDI file.');
+      const added = imported.clips.map((data, index) => {
+        const clip = MidiClip.fromJSON({ ...data, id: undefined, name: data.name || `${file.name} ${index + 1}` });
+        midiClips.push(clip);
+        return clip;
+      });
+      currentMidiClip = added[0];
+      midiTimeSignature = imported.timeSignature || [4, 4];
+      const bpmControl = $('bpmSlider');
+      const roundedBpm = Math.round(imported.bpm);
+      const tempoApplied = roundedBpm >= Number(bpmControl.min) && roundedBpm <= Number(bpmControl.max);
+      if (tempoApplied) { bpmControl.value = String(roundedBpm); bpmControl.dispatchEvent(new Event('input', { bubbles: true })); }
+      if (pianoRoll) pianoRoll.setClip(currentMidiClip);
+      renderMidiClipSelect(); syncMidiControls(); ensureLiveInstrument();
+      const tempoNotice = tempoApplied ? ` Tempo ${roundedBpm} BPM, meter ${midiTimeSignature[0]}/${midiTimeSignature[1]}.` : ` Imported tempo ${roundedBpm} BPM is outside the app's ${bpmControl.min}–${bpmControl.max} BPM range; current tempo was kept.`;
+      if (imported.warnings.length) toast(`Imported ${added.length} MIDI clip(s) with ${imported.warnings.length} warning(s): ${imported.warnings.slice(0, 2).join(' ')}${tempoNotice}`, 'warning');
+      else toast(`Imported ${added.length} MIDI clip(s) from ${file.name}.${tempoNotice}`, 'success');
+    } catch (err) { toast(`MIDI import failed: ${err.message}`, 'error'); }
+    e.target.value = '';
+  });
+  $('midiExportBtn').addEventListener('click', () => {
+    try {
+      const buffer = exportStandardMidiFile({ clips: midiClips, format: Number($('midiExportFormat').value), bpm: currentMidiBpm(), timeSignature: midiTimeSignature, title: projectName });
+      downloadBlob(new Blob([buffer], { type: 'audio/midi' }), `${(projectName || 'ReelTape').replace(/[^a-z0-9_-]+/gi, '_')}.mid`);
+      toast(`Exported ${midiClips.length} MIDI clip(s).`, 'success');
+    } catch (err) { toast(`MIDI export failed: ${err.message}`, 'error'); }
+  });
   $('midiNewClipBtn').addEventListener('click', addNewMidiClip);
   $('midiDeleteClipBtn').addEventListener('click', () => {
     if (midiClips.length <= 1) { toast('Keep at least one MIDI clip.'); return; }
@@ -1897,14 +3028,39 @@ function bindMidiStudioControls() {
   });
 
   $('midiSamplerLoadBtn').addEventListener('click', () => $('midiSamplerFile').click());
+  const updateSamplerRegion = () => {
+    samplerStart = Number($('midiSampleStart').value);
+    samplerEnd = Math.max(samplerStart + 0.01, Number($('midiSampleEnd').value));
+    $('midiSampleEnd').value = String(samplerEnd);
+    if (liveInstrument instanceof Sampler) liveInstrument.setRegion(samplerStart, samplerEnd);
+  };
+  $('midiSampleStart').addEventListener('input', updateSamplerRegion);
+  $('midiSampleEnd').addEventListener('input', updateSamplerRegion);
+  const updateSynthOptions = () => {
+    if (!currentMidiClip) return;
+    const prior = currentMidiClip.metadata?.synthOptions || {};
+    currentMidiClip.metadata = { ...(currentMidiClip.metadata || {}), synthOptions: {
+      wave: $('midiWaveSelect').value,
+      filterHz: Number($('midiFilterCutoff').value),
+      envelope: {
+        attack: Number($('midiAttack').value), decay: Number($('midiDecay').value),
+        sustain: Number($('midiSustain').value), release: Number($('midiRelease').value)
+      }
+    } };
+    if (currentMidiClip.instrument === 'synth') { liveInstrument?.allNotesOff?.(); liveInstrument = null; liveInstrumentType = null; ensureLiveInstrument(); }
+  };
+  ['midiWaveSelect','midiFilterCutoff','midiAttack','midiDecay','midiSustain','midiRelease'].forEach((id) => $(id).addEventListener('change', updateSynthOptions));
   $('midiSamplerFile').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    await ensureEngine();
+    await ensureAudio();
     const s = liveInstrument instanceof Sampler ? liveInstrument : new Sampler(engine.ctx, mixer.master);
     await s.loadFile(file);
     samplerBuffer = s.buffer;
     samplerRoot = s.rootNote;
+    samplerStart = s.start; samplerEnd = s.end;
+    samplerName = file.name;
+    s.setRegion(samplerStart, samplerEnd);
     liveInstrument = s;
     liveInstrumentType = 'sampler';
     $('midiSamplerName').textContent = file.name;
@@ -1916,7 +3072,7 @@ function bindMidiStudioControls() {
     midiPlayer.load(currentMidiClip, currentMidiClip.instrument === 'sampler' ? null : currentMidiClip.instrument);
     if (currentMidiClip.instrument === 'sampler') {
       const s = new Sampler(engine.ctx, mixer.master);
-      s.buffer = samplerBuffer; s.rootNote = samplerRoot;
+      s.buffer = samplerBuffer; s.rootNote = samplerRoot; s.setRegion(samplerStart, samplerEnd);
       midiPlayer.instrument = s;
     }
     midiPlayer.start(currentMidiBpm());
@@ -1976,7 +3132,7 @@ function bindMidiStudioControls() {
       const offline = new OfflineCtx(2, Math.ceil(totalSeconds * engine.ctx.sampleRate), engine.ctx.sampleRate);
       for (let i = 0; i < drumPattern.steps; i++) {
         const t = i * spb16;
-        DRUM_PADS.forEach((pad) => { if (drumPattern.tracks[pad][i]) playDrumSound(offline, offline.destination, pad, 0.9, t); });
+        DRUM_PADS.forEach((pad) => { if (drumPattern.tracks[pad][i]) playDrumSound(offline, offline.destination, pad, drumPattern.velocities?.[pad]?.[i] ?? 0.9, t); });
       }
       const buffer = await offline.startRendering();
       const track = new Track({ name: 'Drum Pattern', buffer });
@@ -2045,7 +3201,7 @@ function renderFloatingMixer() {
 }
 
 $('floatingMixerBtn').addEventListener('click', async () => {
-  await ensureEngine();
+  await ensureAudio();
   renderFloatingMixer();
   floatingMixerPanel.toggle();
   $('floatingMixerBtn').classList.toggle('active', floatingMixerPanel.visible);
@@ -2082,7 +3238,7 @@ function buildFloatingPiano() {
 }
 
 $('floatingPianoBtn').addEventListener('click', async () => {
-  await ensureEngine();
+  await ensureAudio();
   ensureLiveInstrument();
   if (!floatingPianoUI) buildFloatingPiano();
   floatingPianoPanel.toggle();
@@ -2091,4 +3247,4 @@ $('floatingPianoBtn').addEventListener('click', async () => {
 
 // ---------- Initial paint ----------
 renderTakes();
-refreshProjectsList();
+refreshHome();

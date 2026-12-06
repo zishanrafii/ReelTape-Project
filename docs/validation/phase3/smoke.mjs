@@ -1,0 +1,32 @@
+import { chromium } from '/opt/npm-tools/node_modules/playwright/index.mjs';
+import { spawn } from 'node:child_process';
+const ROOT = '/home/claude/work/ReelTape Project', PORT = 5311;
+const srv = spawn('node', ['/home/claude/work/audit/devserver.mjs', ROOT, String(PORT)], { stdio: 'ignore' });
+await new Promise(r => setTimeout(r, 1000));
+const out = { console: [], pageerrors: [], failed: [], http: [] };
+const b = await chromium.launch({ args: ['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream','--autoplay-policy=no-user-gesture-required'] });
+async function run(label, ctxOpts) {
+  const ctx = await b.newContext(ctxOpts);
+  const p = await ctx.newPage();
+  const rec = { label, console: [], pageerrors: [], failed: [], bad: [] };
+  p.on('console', m => { if (['error','warning'].includes(m.type())) rec.console.push(m.type()+': '+m.text().slice(0,200)); });
+  p.on('pageerror', e => rec.pageerrors.push(String(e).slice(0,300)));
+  p.on('requestfailed', r => rec.failed.push(r.url().slice(0,120)+' :: '+(r.failure()||{}).errorText));
+  p.on('response', r => { if (r.status() >= 400) rec.bad.push(r.status()+' '+r.url().slice(0,120)); });
+  await p.goto(`http://localhost:${PORT}/index.html`, { waitUntil: 'load' });
+  await p.waitForTimeout(1500);
+  rec.title = await p.title();
+  rec.tabs = await p.$$eval('#tabs button', bs => bs.map(b => b.dataset.tab));
+  rec.activeTab = await p.$eval('#tabs button.active', b => b.dataset.tab).catch(()=>null);
+  rec.registryKeys = await p.evaluate(async () => Object.keys((await import('/src/effects/index.js')).EFFECT_REGISTRY));
+  rec.hasSW = await p.evaluate(() => 'serviceWorker' in navigator);
+  rec.overflowX = await p.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+  await p.screenshot({ path: `/home/claude/work/audit/shots/${label}.png` });
+  await ctx.close();
+  return rec;
+}
+const res = [];
+res.push(await run('desktop_1440', { viewport: { width: 1440, height: 900 } }));
+res.push(await run('mobile_390', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }));
+console.log(JSON.stringify(res, null, 1));
+await b.close(); srv.kill();

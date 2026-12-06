@@ -1,0 +1,193 @@
+/* Phase 6 — final responsive, touch and accessibility polish.
+   Presentation-only overrides. Existing views, IDs, event handlers and
+   audio/storage logic remain unchanged. */
+
+:root {
+  --mobile-nav-shadow: var(--shadow-medium);
+  --mobile-panel-gap: clamp(var(--space-8), 1.8vw, var(--space-16));
+}
+
+html { min-width: 320px; scroll-padding-top: var(--space-16); }
+body { min-width: 320px; overflow-x: clip; }
+.app-shell, main#main, .view, .panel { min-width: 0; }
+img, canvas, svg, video { max-width: 100%; }
+button, input, select, textarea { max-width: 100%; }
+button, a, input, select, textarea, [role="button"], [role="tab"] { touch-action: manipulation; }
+
+/* Tablet and phone use a single-column shell with a horizontally scrollable
+   tab rail; the desktop sidebar remains untouched above 1200px. */
+@media (max-width: 1199px) {
+  .app-shell {
+    display: flex;
+    flex-direction: column;
+    width: min(100%, var(--content-max));
+    margin-inline: auto;
+    gap: var(--space-12);
+  }
+  header.app-header { width: 100%; min-width: 0; }
+  nav.tabs {
+    position: sticky;
+    top: env(safe-area-inset-top, 0px);
+    z-index: var(--z-sticky);
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-inline: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+    box-shadow: var(--mobile-nav-shadow);
+    scroll-snap-type: x proximity;
+  }
+  nav.tabs::before { display: none; }
+  nav.tabs button {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: max-content;
+    scroll-snap-align: start;
+  }
+  main#main { width: 100%; min-width: 0; }
+  .view.active { min-height: 0; }
+  .panel { margin-inline: 0; }
+  .transport-bar {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: var(--z-transport);
+    width: 100%;
+    padding: var(--space-6) max(var(--space-8), env(safe-area-inset-left)) calc(var(--space-6) + env(safe-area-inset-bottom)) max(var(--space-8), env(safe-area-inset-right));
+    background: color-mix(in srgb, var(--bg) 78%, transparent);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+  }
+  .transport-bar .transport-inner {
+    width: min(100%, 760px);
+    margin-inline: auto;
+    justify-content: space-between;
+  }
+  body { padding-bottom: calc(104px + env(safe-area-inset-bottom)); }
+}
+
+@media (min-width: 641px) and (max-width: 1199px) {
+  .app-shell { gap: var(--space-16); }
+  header.app-header { align-items: center; }
+  .header-actions { flex-wrap: wrap; justify-content: flex-end; }
+  .view { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--mobile-panel-gap); }
+  .view > .panel { margin-bottom: 0; }
+  .view#view-home { display: block; }
+  .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .project-grid { grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); }
+  .mixer-console { max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
+  .channel-strip { flex: 0 0 104px; }
+  #timelineContainer, .timeline-wrap, #pianoRollWrap, #drumGrid { max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
+}
+
+/* Phone layout: preserve control size, simplify density and avoid clipped
+   header actions, grids, dialogs and long-form lyric text. */
+@media (max-width: 640px) {
+  body { padding: var(--space-8) var(--space-8) calc(112px + env(safe-area-inset-bottom)); }
+  .app-shell { gap: var(--space-8); }
+  header.app-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    width: 100%;
+    padding: var(--space-12);
+    gap: var(--space-8);
+  }
+  header.app-header .brand { flex: 1 1 100%; min-width: 0; }
+  header.app-header .brand h1 { font-size: clamp(24px, 7vw, 32px); }
+  header.app-header .header-actions {
+    display: flex;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    width: 100%;
+    gap: var(--space-4);
+  }
+  header.app-header .header-actions button { min-width: var(--touch-target); min-height: var(--touch-target); }
+  nav.tabs { margin: 0; padding: var(--space-4); border-radius: var(--radius-lg); }
+  nav.tabs button { min-height: var(--touch-target); padding-inline: var(--space-12); font-size: var(--text-tab-size); }
+  .view { min-width: 0; }
+  .panel { padding: var(--space-12); margin-bottom: var(--space-8); }
+  .panel h2 { overflow-wrap: anywhere; }
+  .grid-2, .grid-2-sm, .grid-3 { grid-template-columns: minmax(0, 1fr); }
+  .row { min-width: 0; }
+  .row.wrap { align-items: stretch; }
+  .row.wrap > button { flex: 1 1 auto; }
+  .slider-row, .slider-label { min-width: 0; }
+  .slider-label { flex-wrap: wrap; gap: var(--space-4); }
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea { min-width: 0; }
+  input[type="range"] { min-height: var(--touch-target); }
+  .dialog, dialog.dialog { width: calc(100vw - var(--space-24)); max-width: none; max-height: calc(100dvh - var(--space-32)); }
+  .dialog-actions { flex-wrap: wrap; }
+  .project-grid { grid-template-columns: minmax(0, 1fr); }
+  .template-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mixer-console { max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-inline: contain; -webkit-overflow-scrolling: touch; }
+  .channel-strip { flex: 0 0 88px; }
+  .vu-meter { flex: 0 0 88px; max-width: 88px; }
+  .recording-console-panel .row { flex-wrap: nowrap; }
+  .recording-console-panel #timecode { font-size: clamp(22px, 7vw, 28px) !important; }
+  #timelineContainer, .timeline-wrap, #pianoRollWrap, #drumGrid {
+    max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .timeline-toolbar, .timeline-controls { flex-wrap: wrap; }
+  .clip, .drum-step, .channel-strip, .timeline-toolbar { -webkit-user-select: none; user-select: none; }
+  #lyricsDisplayView, #lyricsText { overflow-wrap: anywhere; }
+  .floating-panel { width: min(300px, calc(100vw - var(--space-24))); max-height: min(68dvh, 560px); }
+  .floating-panel-body { overscroll-behavior: contain; }
+  .transport-bar { padding-inline: var(--space-4); }
+  .transport-bar .transport-inner { gap: var(--space-4); padding: var(--space-6); }
+  .transport-group { gap: var(--space-4); }
+  .transport-group + .transport-group { padding-left: var(--space-4); }
+  .transport-readout { min-width: 0; gap: var(--space-4); }
+  .transport-timecode { white-space: nowrap; font-size: var(--text-compact-size); }
+  .transport-bar button { min-width: var(--touch-target); min-height: var(--touch-target); }
+}
+
+@media (max-width: 360px) {
+  body { padding-inline: var(--space-4); }
+  header.app-header { padding: var(--space-8); }
+  .transport-group:nth-child(2) { display: none; }
+  .transport-inner { justify-content: space-between; }
+  .transport-timecode { font-size: var(--text-caption-size); }
+  .template-list { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Landscape phones have limited vertical space: keep the tab rail compact,
+   while retaining the fixed transport's safe-area clearance. */
+@media (max-width: 900px) and (orientation: landscape) {
+  header.app-header { padding-block: var(--space-8); }
+  header.app-header .brand h1 { font-size: var(--text-title-size); }
+  nav.tabs { max-height: 18vh; }
+  .panel { padding: var(--space-8); }
+  body { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
+  .transport-bar .transport-inner { min-height: 52px; }
+}
+
+@media (pointer: coarse) {
+  button, [role="button"], [role="tab"], .floating-panel-btn, .mini-strip button.mini-toggle {
+    min-height: var(--touch-target);
+  }
+  .floating-panel-btn, .mini-strip button.mini-toggle { min-width: var(--touch-target); }
+  input[type="checkbox"], input[type="radio"] { min-width: 20px; min-height: 20px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  nav.tabs { scroll-behavior: auto; }
+  .view.active, dialog.dialog[open] { animation: none; }
+  .project-card:hover, .project-card:focus-within { transform: none; }
+}
+
+@media (forced-colors: active) {
+  nav.tabs button[aria-selected="true"], nav.tabs button.active,
+  .transport-bar .transport-inner, .panel { border: 1px solid CanvasText; }
+  button.primary, button.on, button[aria-pressed="true"] { border: 2px solid ButtonText; }
+}

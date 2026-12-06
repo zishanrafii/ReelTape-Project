@@ -1,0 +1,54 @@
+/* Phase 10 Prompt 06 — final interaction and layout polish.
+   Presentation-only layer: keeps the established ReelTape visual language. */
+
+/* Keep the studio navigation usable on narrow screens without shrinking labels. */
+nav.tabs {
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong, var(--border)) transparent;
+  -webkit-overflow-scrolling: touch;
+}
+nav.tabs > button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+nav.tabs > button.active,
+nav.tabs > button[aria-selected="true"] {
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+
+/* Prevent long user/project/plugin names from widening cards and panels. */
+.panel, .card, .project-card, .floating-panel-body { min-width: 0; }
+.panel :where(h1, h2, h3, h4, p, label, .sub, .mono) {
+  overflow-wrap: anywhere;
+}
+
+/* Improve dense forms on touch devices while retaining existing control styling. */
+@media (pointer: coarse) {
+  .panel :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+    max-width: 100%;
+    scroll-margin-block: 5rem;
+  }
+  .panel :where(button, a, [role="button"]) { scroll-margin-block: 5rem; }
+}
+
+/* Keep overlays within device safe areas and allow their content to scroll. */
+dialog.dialog {
+  max-width: min(94vw, 760px);
+  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 2rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+/* Honour text enlargement without forcing the fixed transport off-screen. */
+@media (max-width: 480px) {
+  .app-header .header-actions { min-width: 0; }
+  .app-header .brand { min-width: 0; }
+  .transport-timecode { font-variant-numeric: tabular-nums; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  nav.tabs { scroll-behavior: auto; }
+  .panel, .card, .project-card, .floating-panel { scroll-behavior: auto; }
+}

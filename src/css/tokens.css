@@ -1,0 +1,153 @@
+/* ==========================================================================
+   tokens.css — DESIGN TOKENS (theme-independent scales + semantic aliases)
+   --------------------------------------------------------------------------
+   Rule: components never use raw colours, px font sizes, radii, shadows or
+   durations. They use the tokens below. Colour *values* live in variables.css.
+   Documented in REELTAPE_DESIGN_SYSTEM.md.
+   ========================================================================== */
+:root {
+  /* ---------- semantic colour roles ---------- */
+  --surface-app: var(--bg);                    /* page background */
+  --surface-workspace: color-mix(in srgb, var(--bg) 60%, var(--panel));
+  --surface-panel: var(--panel);
+  --surface-elevated: var(--panel-raised);     /* transport, popovers, floating panels */
+  --surface-control: var(--panel-2);           /* buttons, inputs, strips */
+  --surface-hover: color-mix(in srgb, var(--panel-2) 88%, var(--cream));
+  --surface-active: color-mix(in srgb, var(--panel-2) 78%, var(--cream));
+  --surface-selected: color-mix(in srgb, var(--accent) 16%, var(--panel));
+  --border: var(--line);
+  --border-control: var(--border-strong);
+
+  --text: var(--cream);
+  --text-secondary: var(--cream-dim);
+  /* --text-muted and --text-disabled come from the theme palette */
+
+  --accent: var(--amber);                      /* brand accent (fills) */
+  --accent-hover: color-mix(in srgb, var(--amber) 88%, var(--cream));
+  --accent-pressed: color-mix(in srgb, var(--amber) 82%, black);
+  --accent-dim: var(--amber-dim);
+  --accent-subtle: color-mix(in srgb, var(--amber) 18%, transparent);
+  --danger: var(--red);
+  --success: var(--green);
+  --warning: var(--amber);
+  /* --info, --rec, --monitor come from the theme palette */
+
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+
+  --color-selected: var(--accent-text);
+  --playhead: var(--rec);
+  --waveform-bg: var(--surface-inset);
+  --waveform-line: var(--color-audio);
+  --waveform-line-idle: var(--monitor);
+  --note-selected: var(--accent-text);
+  --meter-low: var(--green);
+  --meter-mid: var(--warning);
+  --meter-hot: var(--danger);
+  --meter-track: color-mix(in srgb, var(--cream) 8%, transparent);
+
+  /* ---------- typography ---------- */
+  --font-display: 'Space Grotesk', system-ui, sans-serif;
+  --font-body: 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+
+  /* roles: size / line-height / weight / letter-spacing */
+  --text-display-size: 28px;   --text-display-lh: 1.1;  --text-display-weight: 600; --text-display-ls: -0.01em;
+  --text-title-size: 20px;     --text-title-lh: 1.2;    --text-title-weight: 700;   --text-title-ls: -0.01em;
+  --text-section-size: 16px;   --text-section-lh: 1.3;  --text-section-weight: 600; --text-section-ls: 0;
+  --text-panel-size: 13px;     --text-panel-lh: 1.3;    --text-panel-weight: 600;   --text-panel-ls: 0.01em;
+  --text-body-size: 13px;      --text-body-lh: 1.5;     --text-body-weight: 400;    --text-body-ls: 0;
+  --text-compact-size: 12px;   --text-compact-lh: 1.4;  --text-compact-weight: 400; --text-compact-ls: 0;
+  --text-caption-size: 11px;   --text-caption-lh: 1.4;  --text-caption-weight: 400; --text-caption-ls: 0.01em;
+  --text-meta-size: 10px;      --text-meta-lh: 1.3;     --text-meta-weight: 500;    --text-meta-ls: 0.06em;
+  --text-button-size: 13px;    --text-button-lh: 1.2;   --text-button-weight: 500;  --text-button-ls: 0;
+  --text-tab-size: 12px;       --text-tab-lh: 1.2;      --text-tab-weight: 500;     --text-tab-ls: 0.03em;
+  --text-value-size: 13px;     --text-value-lh: 1.2;    --text-value-weight: 500;   --text-value-ls: 0;  /* mono audio values */
+  --text-timecode-size: 28px;  --text-timecode-lh: 1;   --text-timecode-weight: 500;
+
+  /* ---------- spacing scale ---------- */
+  --space-2: 2px;  --space-4: 4px;  --space-6: 6px;  --space-8: 8px;
+  --space-12: 12px; --space-16: 16px; --space-20: 20px; --space-24: 24px;
+  --space-32: 32px; --space-40: 40px; --space-48: 48px; --space-64: 64px;
+  --gutter: var(--space-12);          /* page edge */
+  --panel-pad: var(--space-16);
+  --stack-gap: var(--space-12);
+  --inline-gap: var(--space-8);
+
+  /* ---------- radius ---------- */
+  --radius-sm: 4px;       /* chips, steps, small handles */
+  --radius-md: 6px;       /* buttons, inputs, strips, clips */
+  --radius-lg: 8px;       /* panels, popovers, dialogs */
+  --radius-panel: 8px;
+  --radius-pill: 999px;
+  --radius: var(--radius-panel);    /* legacy alias */
+
+  /* ---------- elevation ---------- */
+  --shadow-subtle: 0 0 0 1px var(--border);
+  --shadow-low: 0 1px 2px rgb(var(--shadow-color) / var(--shadow-alpha-1)), inset 0 1px 0 var(--highlight-edge);
+  --shadow-medium: 0 4px 12px rgb(var(--shadow-color) / var(--shadow-alpha-2)), inset 0 1px 0 var(--highlight-edge);
+  --shadow-high: 0 10px 28px rgb(var(--shadow-color) / var(--shadow-alpha-3));
+  --shadow-modal: 0 24px 64px rgb(var(--shadow-color) / var(--shadow-alpha-3)), 0 0 0 1px var(--border);
+  --shadow-panel: var(--shadow-low);   /* legacy alias */
+
+  /* ---------- motion ---------- */
+  --motion-instant: 60ms;
+  --motion-fast: 120ms;
+  --motion-normal: 200ms;
+  --motion-slow: 320ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-enter: cubic-bezier(0, 0, 0, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --transition-hover: background var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+  --transition-press: transform var(--motion-instant) var(--ease-standard);
+  --transition-select: background var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard);
+  --transition-panel: opacity var(--motion-normal) var(--ease-enter), transform var(--motion-normal) var(--ease-enter);
+  --transition-fast: var(--motion-fast) var(--ease-standard);   /* legacy aliases */
+  --transition-med: var(--motion-normal) var(--ease-standard);
+
+  /* ---------- controls ---------- */
+  --control-h-sm: 24px;
+  --control-h-md: 32px;
+  --control-h-lg: 40px;
+  --touch-target: 44px;               /* minimum hit area on coarse pointers */
+  --icon-sm: 14px; --icon-md: 16px; --icon-lg: 20px;
+  --icon-hit: var(--control-h-md);
+
+  /* ---------- layering ---------- */
+  --z-sticky: 10;
+  --z-transport: 40;
+  --z-dropdown: 100;
+  --z-tooltip: 300;
+  --z-floating: 400;
+  --z-modal: 450;
+  --z-overlay: 500;       /* singer mode */
+  --z-toast: 600;
+
+  /* ---------- layout & breakpoints ----------
+     CSS cannot read variables inside @media, so the numbers below are the
+     documented source of truth and are repeated literally in responsive.css.
+       mobile            : max-width 480px   (phones, portrait)
+       compact / tablet  : max-width 900px   (tablets, small laptops)
+       desktop           : above 900px                                   */
+  --bp-mobile: 480px;
+  --bp-compact: 900px;
+  --content-max: 1600px;
+
+  /* Neon studio identity: restrained glow for focus, active and transport states. */
+  --surface-glass: color-mix(in srgb, var(--surface-elevated) 88%, transparent);
+  --accent-gradient: linear-gradient(115deg, var(--accent), color-mix(in srgb, var(--accent) 58%, var(--accent-secondary)));
+  --glow-accent: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent), 0 0 18px color-mix(in srgb, var(--accent) 18%, transparent);
+  --glow-accent-strong: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), 0 0 26px color-mix(in srgb, var(--accent) 30%, transparent);
+  --border-accent: color-mix(in srgb, var(--accent) 42%, var(--border));
+}
+
+/* Reduced motion: durations collapse, so every transition/animation built on
+   these tokens becomes (near-)instant. State is never conveyed by motion alone. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-instant: 0.01ms;
+    --motion-fast: 0.01ms;
+    --motion-normal: 0.01ms;
+    --motion-slow: 0.01ms;
+  }
+}

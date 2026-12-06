@@ -6,11 +6,17 @@
 // no drum sample library is bundled. Swap any pad for a real recorded hit
 // by loading it into a Sampler (sampler.js) instead, if you want that.
 
+const noiseBufferCache = new WeakMap();
 function noiseBuffer(ctx, seconds = 0.5) {
+  let cache = noiseBufferCache.get(ctx);
+  if (!cache) { cache = new Map(); noiseBufferCache.set(ctx, cache); }
+  const key = String(seconds);
+  if (cache.has(key)) return cache.get(key);
   const len = Math.max(1, Math.floor(ctx.sampleRate * seconds));
   const buf = ctx.createBuffer(1, len, ctx.sampleRate);
   const d = buf.getChannelData(0);
   for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  cache.set(key, buf);
   return buf;
 }
 
@@ -126,11 +132,20 @@ export class DrumPattern {
     this.steps = steps;
     this.bpm = bpm;
     this.tracks = {};
-    DRUM_PADS.forEach((p) => { this.tracks[p] = new Array(steps).fill(0); });
+    this.velocities = {};
+    DRUM_PADS.forEach((p) => { this.tracks[p] = new Array(steps).fill(0); this.velocities[p] = new Array(steps).fill(0.9); });
   }
 
   toggle(pad, stepIndex) {
+    if (!this.tracks[pad] || stepIndex < 0 || stepIndex >= this.steps) return false;
     this.tracks[pad][stepIndex] = this.tracks[pad][stepIndex] ? 0 : 1;
+    return !!this.tracks[pad][stepIndex];
+  }
+
+  setVelocity(pad, stepIndex, velocity) {
+    if (!this.velocities[pad] || stepIndex < 0 || stepIndex >= this.steps) return false;
+    this.velocities[pad][stepIndex] = Math.max(0, Math.min(1, Number(velocity) || 0));
+    return true;
   }
 
   setSteps(n) {
@@ -139,14 +154,22 @@ export class DrumPattern {
       const arr = this.tracks[p];
       if (arr.length < n) this.tracks[p] = arr.concat(new Array(n - arr.length).fill(0));
       else this.tracks[p] = arr.slice(0, n);
+      const velocity = this.velocities[p] || [];
+      this.velocities[p] = (velocity.length < n ? velocity.concat(new Array(n - velocity.length).fill(0.9)) : velocity.slice(0, n));
     });
   }
 
-  toJSON() { return { id: this.id, name: this.name, steps: this.steps, bpm: this.bpm, tracks: this.tracks }; }
+  toJSON() { return { id: this.id, name: this.name, steps: this.steps, bpm: this.bpm, tracks: this.tracks, velocities: this.velocities }; }
   static fromJSON(json) {
     const p = new DrumPattern({ name: json.name, steps: json.steps, bpm: json.bpm });
     p.id = json.id;
-    p.tracks = json.tracks;
+    const incomingTracks = json.tracks && typeof json.tracks === 'object' ? json.tracks : {};
+    const incomingVelocities = json.velocities && typeof json.velocities === 'object' ? json.velocities : {};
+    DRUM_PADS.forEach((pad) => {
+      p.tracks[pad] = Array.isArray(incomingTracks[pad]) ? incomingTracks[pad].slice() : new Array(p.steps).fill(0);
+      p.velocities[pad] = Array.isArray(incomingVelocities[pad]) ? incomingVelocities[pad].slice() : new Array(p.steps).fill(0.9);
+    });
+    p.setSteps(p.steps);
     return p;
   }
 }
@@ -176,7 +199,7 @@ export class StepSequencer {
   _scheduleStep(stepIndex, time) {
     DRUM_PADS.forEach((pad) => {
       if (this.pattern.tracks[pad][stepIndex]) {
-        playDrumSound(this.ctx, this.dest, pad, 0.9, time);
+        playDrumSound(this.ctx, this.dest, pad, this.pattern.velocities?.[pad]?.[stepIndex] ?? 0.9, time);
       }
     });
     if (this.onStep) {

@@ -1,36 +1,146 @@
-:root {
-  /* Dark theme (default) — warm studio palette from the original Reeltape */
-  --bg: #14120F;
-  --panel: #1D1A15;
-  --panel-raised: #24201A;
-  --panel-2: #2A251C;
-  --cream: #F2EAD8;
-  --cream-dim: #B8AF9C;
-  --amber: #E8A33D;
-  --amber-dim: #8A6323;
-  --red: #C0392B;
-  --teal: #3E7C7C;
-  --green: #4A9B6E;
-  --line: #33301F;
-  --radius: 10px;
-  --radius-sm: 6px;
-  --font-display: 'Space Grotesk', sans-serif;
-  --font-body: 'Inter', sans-serif;
-  --font-mono: 'JetBrains Mono', monospace;
-  --shadow-panel: 0 8px 24px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.03);
-  --transition-fast: 120ms ease;
-  --transition-med: 220ms ease;
+/* ==========================================================================
+   variables.css — THEME PALETTES (the public colour contract)
+   --------------------------------------------------------------------------
+   This file defines the per-theme colour palettes. The first group of names
+   (--bg … --line) is the original Reeltape palette and is ALSO the contract
+   that theme plugins override (see plugins/adapters/themePluginAdapter.js),
+   so those names must keep working. Everything else in the design system
+   (tokens.css, base.css, primitives.css, components.css) reads *semantic*
+   tokens that are derived from, or defined next to, these values.
+
+   Every colour pair that carries text or a UI boundary here is checked for
+   WCAG contrast by tests/designTokens.test.js — change values there too.
+   Themes: dark (default) · light · any theme plugin ([data-theme="<id>"]).
+   ========================================================================== */
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Legacy palette contract — retained for existing theme plugins/components. */
+  --bg: #080B18;
+  --panel: #10182B;
+  --panel-raised: #17213A;
+  --panel-2: #202D49;
+  --cream: #EAF2FF;
+  --cream-dim: #B7C7E3;
+  --amber: #39DDF5;
+  --amber-dim: #176C83;
+  --accent-secondary: #B69CFF;
+  --red: #C83D58;
+  --teal: #2BBAC4;
+  --green: #35C98A;
+  --line: #293956;
+
+  --text-muted: #91A4C5;
+  --text-disabled: #647491;
+  --border-strong: #65799C;
+  --accent-fg: #06121D;
+  --accent-text: #39DDF5;
+  --focus-ring-color: #39DDF5;
+  --danger-text: #FF879B;
+  --success-text: #69E6AE;
+  --warning-text: #FFD166;
+  --info-text: #7FCBFF;
+  --info: #287EB5;
+  --rec: #C83D58;
+  --monitor: #68C8D6;
+  --on-danger: #FFFFFF;
+
+  --color-audio: #39DDF5;
+  --color-midi: #B69CFF;
+  --color-drum: #53DDBB;
+  --color-automation: #F18ACB;
+  --track-1: #39DDF5; --track-2: #FF8A65; --track-3: #F18ACB; --track-4: #B69CFF;
+  --track-5: #7FCBFF; --track-6: #53DDBB; --track-7: #8FD66B; --track-8: #FFD166;
+
+  --surface-inset: #070D1A;
+  --grid-line: rgba(234, 242, 255, 0.08);
+  --grid-line-strong: rgba(234, 242, 255, 0.24);
+  --row-shade: rgba(0, 0, 0, 0.20);
+  --row-tint: rgba(234, 242, 255, 0.025);
+
+  --shadow-color: 0 0 0;
+  --shadow-alpha-1: 0.28;
+  --shadow-alpha-2: 0.40;
+  --shadow-alpha-3: 0.56;
+  --highlight-edge: rgba(255, 255, 255, 0.045);
 }
 
 [data-theme="light"] {
-  --bg: #F4F0E6;
+  color-scheme: light;
+
+  --bg: #F3F6FC;
   --panel: #FFFFFF;
-  --panel-raised: #FBF8F0;
-  --panel-2: #F0EBDD;
-  --cream: #1F1B14;
-  --cream-dim: #6B6252;
-  --amber: #C97F1F;
-  --amber-dim: #E8CFA0;
-  --line: #E3DBC7;
-  --shadow-panel: 0 4px 14px rgba(60,50,20,0.08), inset 0 1px 0 rgba(255,255,255,0.6);
+  --panel-raised: #F8FAFF;
+  --panel-2: #E8EEF8;
+  --cream: #17243A;
+  --cream-dim: #40516D;
+  --amber: #007C95;
+  --amber-dim: #B8DCE5;
+  --accent-secondary: #6946B8;
+  --red: #B52F49;
+  --teal: #176F7A;
+  --green: #19734D;
+  --line: #D5DFEF;
+
+  --text-muted: #586984;
+  --text-disabled: #8997AD;
+  --border-strong: #7788A3;
+  --accent-fg: #FFFFFF;
+  --accent-text: #006477;
+  --focus-ring-color: #006477;
+  --danger-text: #A5223B;
+  --success-text: #176344;
+  --warning-text: #805500;
+  --info-text: #185A91;
+  --info: #185A91;
+  --rec: #B52F49;
+  --monitor: #267F91;
+  --on-danger: #FFFFFF;
+
+  --color-audio: #007C95;
+  --color-midi: #6946B8;
+  --color-drum: #087C69;
+  --color-automation: #A33B82;
+  --track-1: #007C95; --track-2: #B84E2B; --track-3: #A33B82; --track-4: #6946B8;
+  --track-5: #2468A4; --track-6: #087C69; --track-7: #477A27; --track-8: #806000;
+
+  --surface-inset: #E8EEF7;
+  --grid-line: rgba(23, 36, 58, 0.10);
+  --grid-line-strong: rgba(23, 36, 58, 0.28);
+  --row-shade: rgba(23, 36, 58, 0.07);
+  --row-tint: rgba(23, 36, 58, 0.018);
+
+  --shadow-color: 60 76 110;
+  --shadow-alpha-1: 0.07;
+  --shadow-alpha-2: 0.11;
+  --shadow-alpha-3: 0.17;
+  --highlight-edge: rgba(255, 255, 255, 0.72);
+}
+
+/* Theme plugins only know the legacy palette above. For any theme that is not
+   the built-in dark/light pair, derive the extra tokens from that palette so
+   a plugin theme gets a coherent result instead of dark-theme leftovers. */
+[data-theme]:not([data-theme="dark"]):not([data-theme="light"]) {
+  --text-muted: color-mix(in srgb, var(--cream-dim) 70%, var(--panel));
+  --text-disabled: color-mix(in srgb, var(--cream-dim) 40%, var(--panel));
+  --border-strong: color-mix(in srgb, var(--cream-dim) 55%, var(--panel));
+  --accent-fg: color-mix(in srgb, var(--bg) 85%, black);
+  --accent-text: var(--amber);
+  --accent-secondary: var(--teal);
+  --focus-ring-color: var(--amber);
+  --danger-text: color-mix(in srgb, var(--red) 70%, var(--cream));
+  --success-text: color-mix(in srgb, var(--green) 70%, var(--cream));
+  --warning-text: var(--amber);
+  --info-text: color-mix(in srgb, var(--teal) 70%, var(--cream));
+  --info: var(--teal);
+  --rec: var(--red);
+  --monitor: var(--teal);
+  --color-audio: var(--amber);
+  --surface-inset: color-mix(in srgb, var(--bg) 80%, black);
+  --grid-line: color-mix(in srgb, var(--cream) 10%, transparent);
+  --grid-line-strong: color-mix(in srgb, var(--cream) 25%, transparent);
+  --row-shade: color-mix(in srgb, var(--bg) 40%, transparent);
+  --row-tint: color-mix(in srgb, var(--cream) 2%, transparent);
 }

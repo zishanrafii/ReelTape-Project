@@ -5,36 +5,51 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Reeltape — Recording Studio</title>
 <meta name="description" content="A multi-track browser recording studio: record, mix, apply effects, sync lyrics, and export your songs.">
-<meta name="theme-color" content="#14120F">
+<meta name="theme-color" content="#080B18">
 <link rel="manifest" href="./manifest.json">
 <link rel="icon" href="./icons/icon-192.svg">
 <link rel="apple-touch-icon" href="./icons/icon-192.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="./src/css/variables.css">
+<link rel="stylesheet" href="./src/css/tokens.css">
+<link rel="stylesheet" href="./src/css/base.css">
 <link rel="stylesheet" href="./src/css/layout.css">
+<link rel="stylesheet" href="./src/css/primitives.css">
 <link rel="stylesheet" href="./src/css/components.css">
+<link rel="stylesheet" href="./src/css/home.css">
 <link rel="stylesheet" href="./src/css/responsive.css">
 <link rel="stylesheet" href="./src/css/mobile.css">
+<link rel="stylesheet" href="./src/css/neon-redesign.css">
+<link rel="stylesheet" href="./src/css/desktop-workspace.css">
+<link rel="stylesheet" href="./src/css/recording-timeline-studio.css">
+<link rel="stylesheet" href="./src/css/mixer-effects-studio.css">
+<link rel="stylesheet" href="./src/css/midi-lyrics-ai-studio.css">
+<link rel="stylesheet" href="./src/css/phase6-mobile-polish.css">
+<link rel="stylesheet" href="./src/css/phase10-ui-polish.css">
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to main content</a>
 <div class="app-shell">
 
   <header class="app-header">
     <div class="brand">
-      <div class="eyebrow">Song Recording Studio</div>
-      <h1 class="display-font">Reeltape</h1>
+      <div class="eyebrow">Creative Audio Workstation · Studio OS</div>
+      <h1 class="display-font">ReelTape</h1>
     </div>
     <div class="header-actions">
-      <button id="floatingMixerBtn" class="ghost floating-toggle-btn" title="Floating Mixer">🎚︎</button>
-      <button id="floatingPianoBtn" class="ghost floating-toggle-btn" title="Floating Piano">🎹︎</button>
-      <button id="themeToggleBtn" class="ghost" title="Toggle theme">🌓</button>
-      <button id="installBtn" class="ghost" style="display:none" title="Install app">⬇ Install</button>
+      <span id="saveIndicator" class="badge save-indicator" role="status" aria-live="polite" hidden></span>
+      <button id="saveRetryBtn" class="ghost" hidden data-tooltip="Try saving again">↻ Retry save</button>
+      <button id="floatingMixerBtn" class="ghost floating-toggle-btn square-icon" aria-label="Floating mixer" data-tooltip="Floating mixer">🎚︎</button>
+      <button id="floatingPianoBtn" class="ghost floating-toggle-btn square-icon" aria-label="Floating piano" data-tooltip="Floating piano">🎹︎</button>
+      <button id="themeToggleBtn" class="ghost square-icon" aria-label="Switch theme" data-tooltip="Switch theme">🌓</button>
+      <button id="installBtn" class="ghost" style="display:none" data-tooltip="Install Reeltape as an app">⬇ Install</button>
     </div>
   </header>
 
   <nav class="tabs" id="tabs">
-    <button data-tab="record" class="active">● Record</button>
+    <button data-tab="home" class="active">⌂ Home</button>
+    <button data-tab="record">● Record</button>
     <button data-tab="mixer">🎚 Mixer</button>
     <button data-tab="timeline">▤ Timeline</button>
     <button data-tab="midi">🎹 MIDI</button>
@@ -42,21 +57,31 @@
     <button data-tab="lyrics">✎ Lyrics</button>
     <button data-tab="ai">✦ AI Studio</button>
     <button data-tab="export">⇩ Export</button>
-    <button data-tab="projects">🗂 Projects</button>
+    <button data-tab="projects">🗂 Project</button>
     <button data-tab="plugins">🧩 Plugins</button>
   </nav>
 
   <!-- RECORD -->
-  <section class="view active" id="view-record">
-    <div class="panel">
+  <main id="main" tabindex="-1">
+  <section class="view active" id="view-home" aria-label="Home">
+    <div id="homeHub"></div>
+    <dialog class="dialog" id="versionHistoryPanel" aria-labelledby="versionHistoryTitle" style="width:min(92vw,560px)">
+      <div class="dialog-head"><h2 class="dialog-title" id="versionHistoryTitle">Version history — <span id="versionHistoryProjectName"></span></h2></div>
+      <div class="dialog-body"><div id="versionHistoryList" class="stack"></div></div>
+      <div class="dialog-actions"><button id="closeVersionHistoryBtn" class="ghost">Close</button></div>
+    </dialog>
+  </section>
+
+  <section class="view recording-studio-view" id="view-record">
+    <div class="panel recording-console-panel">
       <div class="row" style="align-items:flex-start; gap:16px;">
         <div class="vu-meter">
           <svg viewBox="0 0 120 72">
-            <path d="M10,68 A50,50 0 0,1 110,68" fill="none" stroke="#33301F" stroke-width="2"/>
+            <path class="vu-arc" d="M10,68 A50,50 0 0,1 110,68" fill="none" stroke-width="2"/>
             <g id="vuNeedle" class="vu-needle">
-              <line x1="60" y1="68" x2="60" y2="18" stroke="#E8A33D" stroke-width="2"/>
+              <line class="vu-needle-line" x1="60" y1="68" x2="60" y2="18" stroke-width="2"/>
             </g>
-            <circle cx="60" cy="68" r="3" fill="#E8A33D"/>
+            <circle class="vu-hub" cx="60" cy="68" r="3"/>
           </svg>
           <div class="vu-label">VU</div>
         </div>
@@ -69,7 +94,7 @@
           <div id="permNote" class="badge" style="margin-top:6px;">Mic access needed — tap Record to allow</div>
         </div>
       </div>
-      <canvas id="liveCanvas" class="waveform" style="margin-top:12px;"></canvas>
+      <canvas id="liveCanvas" class="waveform live-recording-waveform" style="margin-top:12px;" aria-label="Live input waveform"></canvas>
     </div>
 
     <div class="panel">
@@ -135,13 +160,13 @@
   </section>
 
   <!-- MIXER -->
-  <section class="view" id="view-mixer">
-    <div class="panel">
+  <section class="view mixer-studio-view" id="view-mixer">
+    <div class="panel mixer-console-panel">
       <h2>Mixer Console <span class="sub">input gain · fader · pan · output gain · sends · automation</span></h2>
       <div id="mixerConsole" class="mixer-console pro"></div>
       <div id="mixerEmptyState" class="empty-state">Record a take to see it here.</div>
     </div>
-    <div class="panel">
+    <div class="panel mixer-bus-panel">
       <h2>Buses <span class="sub">group + FX send/return channels</span></h2>
       <div class="row wrap">
         <button id="addGroupBusBtn">➕ Group Bus</button>
@@ -149,11 +174,27 @@
       </div>
       <div id="busConsole" class="mixer-console pro"></div>
     </div>
-    <div class="panel">
+    <div class="panel mixer-master-panel">
       <h2>Master <span class="sub">peak · RMS · LUFS (approx.) · correlation</span></h2>
       <div id="masterStrip" class="mixer-console pro"></div>
+      <div class="row wrap" style="gap:8px;align-items:center;margin-top:12px;">
+        <label for="masterPresetSelect">Mastering preset</label>
+        <select id="masterPresetSelect" aria-label="Mastering preset">
+          <option value="balanced">Balanced</option><option value="streaming">Streaming Safe</option><option value="punch">Punch &amp; Clarity</option><option value="warm">Warm</option><option value="wide">Wide</option>
+        </select>
+        <label for="masterWidthRange">Stereo width</label><input id="masterWidthRange" type="range" min="0" max="150" value="100" style="max-width:130px">
+        <label for="masterCeilingRange">Ceiling</label><input id="masterCeilingRange" type="range" min="-6" max="-0.1" step="0.1" value="-1" style="max-width:130px">
+        <button id="masterAnalyzeBtn">Analyze Mix</button><button id="masterRenderBtn" class="primary">Render Master WAV</button>
+      </div>
+      <div class="row wrap" style="gap:8px;align-items:center;margin-top:8px;">
+        <label for="masterReferenceFile">Reference track</label><input id="masterReferenceFile" type="file" accept="audio/*">
+        <button id="masterCompareBtn" disabled>Compare Reference</button>
+      </div>
+      <div id="masteringMetrics" class="sub" aria-live="polite" style="margin-top:10px">Analyze a mixdown to view integrated loudness, true peak, and RMS.</div>
+      <canvas id="masterSpectrumCanvas" width="900" height="150" style="display:block;width:100%;height:150px;margin-top:10px" aria-label="Mastering frequency spectrum"></canvas>
+      <p id="masteringStatus" class="sub" aria-live="polite">Mastering chain: 3-band dynamics → stereo imaging → true-peak limiting. Reference comparison is level-aware.</p>
     </div>
-    <div class="panel">
+    <div class="panel mixer-fx-panel">
       <h2>FX Rack <span class="sub" id="fxRackTargetLabel">select a track or bus strip</span></h2>
       <div class="row wrap">
         <select id="fxAddSelect"></select>
@@ -161,7 +202,20 @@
       </div>
       <div id="fxRackList" class="fx-rack-list"></div>
     </div>
-    <div class="panel">
+    <div class="panel mixer-automation-panel">
+      <h2>Automation Editor <span class="sub">edit lanes · record controls · playback read</span></h2>
+      <div class="row wrap" style="gap:8px;align-items:center;">
+        <select id="automationTargetSelect" aria-label="Automation track"></select>
+        <select id="automationLaneSelect" aria-label="Automation parameter"><option value="volume">Track Volume</option><option value="pan">Track Pan</option></select>
+        <select id="automationModeSelect" aria-label="Automation mode"><option value="read">Read</option><option value="write">Write</option><option value="touch">Touch</option><option value="latch">Latch</option></select>
+        <select id="automationCurveSelect" aria-label="Automation curve"><option value="linear">Linear</option><option value="hold">Hold</option><option value="smooth">Smooth</option></select>
+        <button id="automationAddPointBtn">＋ Add point at playhead</button>
+        <button id="automationClearBtn">Clear lane</button>
+      </div>
+      <canvas id="automationEditorCanvas" height="150" style="display:block;width:100%;height:150px;margin-top:10px;touch-action:pan-y" aria-label="Automation curve editor"></canvas>
+      <p class="sub" id="automationStatus" aria-live="polite">Select a track to view its automation. Tap the curve to add a point; drag a point to edit it.</p>
+    </div>
+    <div class="panel mixer-render-panel">
       <h2>Layer Mix</h2>
       <div class="row wrap">
         <button id="mixDownBtn" class="primary">⬇ Render Mixdown</button>
@@ -171,10 +225,10 @@
   </section>
 
   <!-- TIMELINE -->
-  <section class="view" id="view-timeline">
-    <div class="panel">
+  <section class="view timeline-studio-view" id="view-timeline">
+    <div class="panel timeline-studio-panel">
       <h2>Timeline <span class="sub">drag clips · trim edges · bars &amp; beats</span></h2>
-      <div class="row wrap" style="margin-bottom:6px;">
+      <div class="row wrap timeline-primary-toolbar" style="margin-bottom:6px;">
         <button id="zoomOutBtn">➖ Zoom</button>
         <button id="zoomInBtn">➕ Zoom</button>
         <label class="row" style="gap:6px; align-items:center;">
@@ -186,7 +240,7 @@
         <button id="splitBtn">✂ Split at playhead</button>
         <button id="mergeBtn">🔗 Merge selected</button>
       </div>
-      <div class="row wrap" style="margin-bottom:10px;">
+      <div class="row wrap timeline-edit-toolbar" style="margin-bottom:10px;">
         <button id="copyClipBtn">⧉ Copy</button>
         <button id="pasteClipBtn">📋 Paste at playhead</button>
         <button id="duplicateClipBtn">⎘ Duplicate</button>
@@ -195,7 +249,7 @@
         <button id="groupClipsBtn">📁 Group selected</button>
         <span class="badge" id="selectionCount">0 selected</span>
       </div>
-      <div class="row wrap" style="margin-bottom:10px;">
+      <div class="row wrap timeline-record-toolbar" style="margin-bottom:10px;">
         <button id="loopToggleBtn">🔁 Loop: Off</button>
         <button id="loopFromSelectionBtn">🔁 Set loop from selection</button>
         <button id="punchRecordBtn">🎯 Punch Record over selection</button>
@@ -204,9 +258,9 @@
     </div>
   </section>
 
-  <!-- MIDI STUDIO (Phase 4) -->
-  <section class="view" id="view-midi">
-    <div class="panel">
+  <!-- MIDI STUDIO (Phase 5 presentation layer) -->
+  <section class="view midi-studio-view" id="view-midi">
+    <div class="panel midi-main-panel">
       <h2>MIDI Studio</h2>
       <p class="empty-state" style="text-align:left; padding:0 0 10px;">
         Synth/Bass/Guitar/Orchestra are real synthesized patches (oscillators + ADSR envelopes,
@@ -218,6 +272,10 @@
       <div class="row wrap">
         <label>Clip: <select id="midiClipSelect"></select></label>
         <button id="midiNewClipBtn">＋ New Clip</button>
+        <input type="file" id="midiImportFile" accept=".mid,.midi,audio/midi,audio/x-midi" style="display:none;">
+        <button id="midiImportBtn">Import MIDI</button>
+        <label>Export type: <select id="midiExportFormat"><option value="1" selected>Type 1</option><option value="0">Type 0</option></select></label>
+        <button id="midiExportBtn">Export MIDI</button>
         <button id="midiDeleteClipBtn">🗑 Delete Clip</button>
         <label>Instrument:
           <select id="midiInstrumentSelect">
@@ -231,6 +289,14 @@
         <input type="file" id="midiSamplerFile" accept="audio/*" style="display:none;">
         <button id="midiSamplerLoadBtn" style="display:none;">📂 Load Sample</button>
         <span id="midiSamplerName" class="badge"></span>
+        <label>Waveform <select id="midiWaveSelect"><option value="sawtooth">Saw</option><option value="square">Square</option><option value="triangle">Triangle</option><option value="sine">Sine</option></select></label>
+        <label>Filter <input id="midiFilterCutoff" type="range" min="100" max="12000" step="50" value="3500"></label>
+        <label>Attack <input id="midiAttack" type="range" min="0.001" max="2" step="0.001" value="0.005"></label>
+        <label>Decay <input id="midiDecay" type="range" min="0.001" max="2" step="0.001" value="0.12"></label>
+        <label>Sustain <input id="midiSustain" type="range" min="0.01" max="1" step="0.01" value="0.65"></label>
+        <label>Release <input id="midiRelease" type="range" min="0.01" max="4" step="0.01" value="0.25"></label>
+        <label>Sample Start <input id="midiSampleStart" type="range" min="0" max="0.95" step="0.01" value="0"></label>
+        <label>Sample End <input id="midiSampleEnd" type="range" min="0.05" max="1" step="0.01" value="1"></label>
       </div>
       <div class="row wrap" style="margin-top:8px;">
         <button id="midiPlayBtn" class="primary">▶ Play Clip</button>
@@ -253,15 +319,15 @@
         <button id="midiBounceBtn" class="primary">⇩ Bounce to Track</button>
       </div>
 
-      <h3 style="margin-top:16px;">Piano Roll</h3>
-      <div id="pianoRollWrap" style="overflow-x:auto; border:1px solid var(--border,#333);">
+      <h3 class="midi-section-title" style="margin-top:16px;">Piano Roll</h3>
+      <div id="pianoRollWrap" class="piano-roll-surface" style="overflow-x:auto; border:1px solid var(--border,#333);">
         <canvas id="pianoRollCanvas" height="420" style="display:block;"></canvas>
       </div>
       <div style="overflow-x:auto;">
         <canvas id="pianoRollVelocity" height="60" style="display:block;"></canvas>
       </div>
 
-      <h3 style="margin-top:16px;">On-screen Keyboard</h3>
+      <h3 class="midi-section-title" style="margin-top:16px;">On-screen Keyboard</h3>
       <p class="empty-state" style="text-align:left; padding:0 0 6px;">
         Click/tap keys, use a connected MIDI keyboard, or play with your computer keyboard
         (Z–M = white/black keys, Q row = the next octave up).
@@ -272,9 +338,9 @@
         <label><input type="checkbox" id="midiRecordArmToggle"> Arm for recording (plays into the clip above)</label>
         <span id="midiHardwareStatus" class="badge"></span>
       </div>
-      <div id="pianoKeyboard" style="position:relative; height:110px; margin:10px 0;"></div>
+      <div id="pianoKeyboard" class="piano-keyboard-surface" style="position:relative; height:110px; margin:10px 0;"></div>
 
-      <h3 style="margin-top:16px;">Drum Machine</h3>
+      <h3 class="midi-section-title drum-section-title" style="margin-top:16px;">Drum Machine</h3>
       <div class="row wrap">
         <button id="drumPlayBtn" class="primary">▶ Play Pattern</button>
         <button id="drumStopBtn">■ Stop</button>
@@ -287,7 +353,7 @@
         <button id="drumClearBtn">Clear pattern</button>
         <button id="drumBounceBtn" class="primary">⇩ Bounce Pattern to Track</button>
       </div>
-      <div id="drumGrid" style="margin-top:10px;"></div>
+      <div id="drumGrid" class="drum-grid-surface" style="margin-top:10px;"></div>
       <p class="empty-state" style="text-align:left; padding:6px 0 0;">
         Every pad is synthesized live from oscillators and filtered noise — no drum sample pack is bundled.
       </p>
@@ -295,8 +361,8 @@
   </section>
 
   <!-- EFFECTS -->
-  <section class="view" id="view-effects">
-    <div class="panel">
+  <section class="view effects-studio-view" id="view-effects">
+    <div class="panel effects-preset-panel">
       <h2>Preset</h2>
       <select id="presetSelect">
         <option value="dry">Dry</option>
@@ -309,7 +375,7 @@
       </select>
     </div>
 
-    <div class="panel">
+    <div class="panel effects-eq-panel">
       <h2>Parametric EQ</h2>
       <div class="grid-3">
         <div class="slider-row"><div class="slider-label"><span>Low</span><span id="eqLowVal">0dB</span></div><input type="range" id="eqLow" min="-12" max="12" value="0"></div>
@@ -318,7 +384,7 @@
       </div>
     </div>
 
-    <div class="panel">
+    <div class="panel effects-dynamics-panel">
       <h2>Dynamics</h2>
       <div class="grid-2">
         <div class="slider-row"><div class="slider-label"><span>Compressor</span><span id="compVal">Off</span></div><input type="range" id="compSlider" min="0" max="1" value="0"></div>
@@ -326,7 +392,7 @@
       </div>
     </div>
 
-    <div class="panel">
+    <div class="panel effects-space-panel">
       <h2>Space</h2>
       <div class="grid-2">
         <div class="slider-row"><div class="slider-label"><span>Reverb</span><span id="reverbVal">0%</span></div><input type="range" id="reverbSlider" min="0" max="100" value="0"></div>
@@ -334,7 +400,7 @@
       </div>
     </div>
 
-    <div class="panel">
+    <div class="panel effects-modulation-panel">
       <h2>Modulation &amp; Color</h2>
       <div class="grid-2">
         <div class="stack" style="gap:6px;">
@@ -354,12 +420,12 @@
       </div>
     </div>
 
-    <div class="panel">
+    <div class="panel effects-pitch-panel">
       <h2>Pitch <span class="sub">tape-style (speed-linked)</span></h2>
       <div class="slider-row"><div class="slider-label"><span>Semitones</span><span id="pitchVal">+0 st</span></div><input type="range" id="pitchSlider" min="-12" max="12" value="0"></div>
     </div>
 
-    <div class="panel">
+    <div class="panel effects-ai-panel">
       <h2>AI Tools <span class="badge roadmap">roadmap</span></h2>
       <p class="empty-state" style="text-align:left; padding:0 0 10px;">
         Real AI noise cleanup, voice enhancement, key/chord detection need a trained model shipped as WASM/TF.js —
@@ -377,8 +443,8 @@
   </section>
 
   <!-- LYRICS -->
-  <section class="view" id="view-lyrics">
-    <div class="panel" id="lyricsEditView">
+  <section class="view lyrics-studio-view" id="view-lyrics">
+    <div class="panel lyrics-edit-panel" id="lyricsEditView">
       <h2>Lyrics</h2>
       <textarea id="lyricsInput" rows="8" style="width:100%; background:var(--panel-2); color:var(--cream); border:1px solid var(--line); border-radius:6px; padding:10px; font-family:inherit;" placeholder="Paste your lyrics, one line at a time..."></textarea>
       <div class="grid-2" style="margin-top:10px;">
@@ -393,7 +459,7 @@
       </div>
     </div>
 
-    <div class="panel" id="lyricsDisplayView" style="display:none;">
+    <div class="panel lyrics-display-panel" id="lyricsDisplayView" style="display:none;">
       <div class="row between">
         <h2>Lyrics <span class="sub" id="lyricsModeLabel">Reading</span></h2>
         <button id="lyricsEditBtn" class="ghost">✎ Edit</button>
@@ -450,9 +516,9 @@
     </div>
   </section>
 
-  <!-- AI STUDIO (Phase 5) -->
-  <section class="view" id="view-ai">
-    <div class="panel">
+  <!-- AI STUDIO (Phase 5 presentation layer) -->
+  <section class="view ai-studio-view" id="view-ai">
+    <div class="panel ai-studio-panel">
       <h2>AI Studio <span class="sub">analysis &amp; processing tools</span></h2>
       <p class="empty-state" style="text-align:left; padding:0 0 10px;">
         Tools marked <strong>Ready</strong> run real signal analysis/processing right now (chroma-based
@@ -474,28 +540,97 @@
         encodes done in your browser. FLAC needs a bundled codec library that isn't
         included yet — see the README before relying on it.
       </p>
+      <div class="panel-inset" style="margin:0 0 12px;">
+        <h3>Release Metadata &amp; Artwork</h3>
+        <div class="row wrap">
+          <label>Track title <input id="releaseTitle" type="text" maxlength="120" placeholder="Track title"></label>
+          <label>Artist <input id="releaseArtist" type="text" maxlength="120" placeholder="Artist name"></label>
+          <label>Album <input id="releaseAlbum" type="text" maxlength="120" placeholder="Album name"></label>
+        </div>
+        <div class="row wrap" style="margin-top:8px;">
+          <label>Genre <input id="releaseGenre" type="text" maxlength="60" placeholder="Genre"></label>
+          <label>Year <input id="releaseYear" type="number" min="1000" max="9999" step="1" placeholder="2026"></label>
+          <label>Cover artwork <input id="releaseArtwork" type="file" accept="image/png,image/jpeg,image/webp"></label>
+          <button id="clearReleaseArtwork" type="button">Remove artwork</button>
+        </div>
+        <div class="row wrap" style="margin-top:8px; align-items:center;">
+          <img id="releaseArtworkPreview" alt="Cover artwork preview" hidden style="width:72px;height:72px;object-fit:cover;border-radius:8px;">
+          <span id="releaseMetadataStatus" class="badge" role="status" aria-live="polite">Metadata is saved with this project.</span>
+        </div>
+        <p class="empty-state" style="text-align:left;padding:6px 0 0;">MP3 exports embed ID3 title, artist, album, genre, year and cover art. WAV exports embed RIFF INFO text tags. Browser-recorded OGG/WEBM/AAC formats do not support metadata embedding in this exporter.</p>
+      </div>
       <div id="exportFormatList" class="row wrap"></div>
+      <div class="row wrap" style="margin-top:12px;">
+        <label>Sample rate <select id="exportSampleRate"><option value="44100">44.1 kHz</option><option value="48000">48 kHz</option><option value="88200">88.2 kHz</option><option value="96000">96 kHz</option><option value="32000">32 kHz</option><option value="22050">22.05 kHz</option></select></label>
+        <label>WAV bit depth <select id="exportBitDepth"><option value="16">16-bit</option><option value="24">24-bit</option><option value="32">32-bit PCM</option></select></label>
+        <label>MP3 bitrate <select id="exportMp3Bitrate"><option value="128">128 kbps</option><option value="160">160 kbps</option><option value="192" selected>192 kbps</option><option value="224">224 kbps</option><option value="256">256 kbps</option><option value="320">320 kbps</option></select></label>
+        <label>Channels <select id="exportChannels"><option value="stereo">Stereo</option><option value="mono">Mono</option><option value="source">Keep source</option></select></label>
+      </div>
+      <div class="row wrap" style="margin-top:8px;">
+        <label>Average loudness target <select id="exportLoudness"><option value="">Off</option><option value="-14">-14 dBFS RMS</option><option value="-16">-16 dBFS RMS</option><option value="-18">-18 dBFS RMS</option><option value="-20">-20 dBFS RMS</option></select></label>
+        <label>Peak ceiling <select id="exportPeakCeiling"><option value="">Off</option><option value="-1">-1 dBFS</option><option value="-1.5">-1.5 dBFS</option><option value="-2">-2 dBFS</option></select></label>
+      </div>
+      <p class="empty-state" style="text-align:left; padding:8px 0 0;">The loudness control targets whole-file RMS average (dBFS), not broadcast-standard LUFS. Peak ceiling is hard clipping protection, not a true limiter. MP3/AAC/OGG are lossy; WAV is PCM. FLAC remains unavailable until a verified encoder is bundled.</p>
       <div class="row" style="margin-top:12px;">
         <button id="exportBtn" class="primary">⬇ Export Mixdown</button>
-        <span id="exportStatus" class="badge"></span>
+        <span id="exportStatus" class="badge" role="status" aria-live="polite"></span>
       </div>
+    </div>
+
+    <div class="panel" id="publishingStudioPanel">
+      <h2>Publishing Studio</h2>
+      <p class="empty-state" style="text-align:left;padding:0 0 10px;">Prepare a delivery preset, run a final sample-level release check, and queue mixdown exports. Presets use whole-file RMS guidance, not certified LUFS measurement or broadcast compliance.</p>
+      <div class="row wrap">
+        <label>Delivery preset <select id="publishPreset"><option value="custom">Custom</option><option value="streaming">Streaming master (RMS guide)</option><option value="podcast">Podcast</option><option value="social">Social video audio</option><option value="archive">Lossless archive</option></select></label>
+        <label>Target platform <select id="publishPlatform"><option value="general">General release</option><option value="streaming">Streaming services</option><option value="podcast">Podcast distribution</option><option value="social">Social platforms</option><option value="archive">Archival master</option></select></label>
+        <button id="applyPublishPreset" type="button">Apply settings</button>
+      </div>
+      <div class="row wrap" style="margin-top:10px;">
+        <button id="runReleaseCheck" type="button">Run final audio quality check</button>
+        <span id="releaseCheckStatus" class="badge" role="status" aria-live="polite">Not checked yet</span>
+      </div>
+      <div id="releaseCheckReport" class="stack" aria-live="polite" style="margin-top:8px;"></div>
+      <div class="row wrap" style="margin-top:12px;">
+        <button id="queueCurrentExport" type="button">＋ Add current mixdown to queue</button>
+        <button id="runPublishQueue" type="button" class="primary">Render queue</button>
+        <button id="clearPublishQueue" type="button">Clear pending queue</button>
+        <span id="publishQueueStatus" class="badge" role="status" aria-live="polite">Queue is empty</span>
+      </div>
+      <div id="publishQueueList" class="stack" style="margin-top:8px;"></div>
+      <h3 style="margin-top:14px;">Export history</h3>
+      <p class="empty-state" style="text-align:left;padding:0 0 6px;">Recent outcomes are stored on this device. Failed items can be added back to the queue for another attempt.</p>
+      <div id="publishHistoryList" class="stack"></div>
     </div>
 
     <div class="panel">
       <h2>Stems Export</h2>
       <p class="empty-state" style="text-align:left; padding:0 0 10px;">
-        Every track rendered and encoded on its own (its own gain/pan/trim applied,
-        nobody else's), bundled into one ZIP.
+        Select individual tracks, group buses, or manually tagged instrument/vocal groups. Optional timeline region and naming template apply to the whole batch. This is mixer stem rendering, not AI source separation.
       </p>
-      <div class="row wrap">
+      <div id="stemsTrackSelection" class="stack" aria-label="Stem track selection"></div>
+      <div class="row wrap" style="margin-top:10px;">
+        <label><input id="stemsIncludeTracks" type="checkbox" checked> Individual tracks</label>
+        <label><input id="stemsIncludeGroups" type="checkbox"> Group buses</label>
+        <label><input id="stemsIncludeInstrument" type="checkbox"> Instrument group</label>
+        <label><input id="stemsIncludeVocal" type="checkbox"> Vocal group</label>
+      </div>
+      <div class="row wrap" style="margin-top:8px;">
+        <label>Region start (sec) <input id="stemsRegionStart" type="number" min="0" step="0.1" placeholder="0"></label>
+        <label>Region end (sec) <input id="stemsRegionEnd" type="number" min="0" step="0.1" placeholder="End of audio"></label>
+      </div>
+      <div class="row wrap" style="margin-top:8px;">
+        <label>Filename template <input id="stemsNamingTemplate" type="text" value="{project}_{stem}" aria-label="Stem filename template"></label>
+        <span class="empty-state">Tokens: {project}, {stem}, {type}, {index}</span>
+      </div>
+      <div class="row wrap" style="margin-top:10px;">
         <select id="stemsFormatSelect">
           <option value="wav">WAV</option>
           <option value="mp3">MP3</option>
           <option value="ogg">OGG (Opus)</option>
           <option value="webm">WEBM (Opus)</option>
         </select>
-        <button id="exportStemsBtn">⬇ Export Stems (.zip)</button>
-        <span id="stemsExportStatus" class="badge"></span>
+        <button id="exportStemsBtn">⬇ Export Selected Stems (.zip)</button>
+        <span id="stemsExportStatus" class="badge" role="status" aria-live="polite"></span>
       </div>
     </div>
 
@@ -505,9 +640,14 @@
         A real WEBM video: animated waveform drawn to canvas, muxed with the
         actual mixdown audio via MediaRecorder. Takes as long as the song.
       </p>
-      <div class="row">
-        <button id="exportVideoBtn">⬇ Export Waveform Video</button>
-        <span id="videoExportStatus" class="badge"></span>
+      <div class="row wrap">
+        <label>Video type <select id="videoExportMode"><option value="waveform">Audio Visualization</option><option value="timeline">Project Timeline</option><option value="lyrics">Lyrics Video</option></select></label>
+        <label>Resolution <select id="videoExportResolution"><option value="720p">Landscape 720p</option><option value="1080p">Landscape 1080p</option><option value="portrait-720p">Portrait 720p</option><option value="square-1080">Square 1080p</option></select></label>
+        <label>Frame rate <select id="videoExportFps"><option value="24">24 FPS</option><option value="25">25 FPS</option><option value="30" selected>30 FPS</option><option value="50">50 FPS</option><option value="60">60 FPS</option></select></label>
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <button id="exportVideoBtn">⬇ Export Video (.webm)</button>
+        <span id="videoExportStatus" class="badge" role="status" aria-live="polite"></span>
       </div>
     </div>
 
@@ -528,34 +668,14 @@
   <!-- PROJECTS -->
   <section class="view" id="view-projects">
     <div class="panel">
-      <h2>Current Project</h2>
+      <h2>Current project</h2>
+      <p class="text-secondary" style="margin-bottom:8px;">Your projects, new-project templates, import and history live on <strong>Home</strong>.</p>
       <div class="row wrap">
         <input type="text" id="projectNameInput" value="Untitled Song">
         <button id="saveProjectBtn" class="primary">💾 Save</button>
-        <button id="newProjectBtn">＋ New</button>
-      </div>
-      <div class="row wrap" style="margin-top:8px;">
-        <button id="importProjectZipBtn">📂 Import .rtzip</button>
-        <input type="file" id="importProjectZipInput" accept=".rtzip,.zip" style="display:none;">
-      </div>
+              </div>
       <div id="autosaveStatus" class="badge" style="margin-top:8px;"></div>
     </div>
-    <div class="panel">
-      <h2>Recent Projects</h2>
-      <div class="row wrap" style="margin-bottom:10px;">
-        <button id="showFavoritesBtn" class="ghost">★ Favorites only</button>
-        <button id="showAllProjectsBtn" class="ghost on">All</button>
-      </div>
-      <div id="projectsList" class="stack"></div>
-      <div id="projectsEmptyState" class="empty-state">No saved projects yet.</div>
-    </div>
-
-    <div class="panel" id="versionHistoryPanel" style="display:none;">
-      <h2>Version History — <span id="versionHistoryProjectName"></span></h2>
-      <div id="versionHistoryList" class="stack"></div>
-      <button id="closeVersionHistoryBtn" class="ghost" style="margin-top:8px;">Close</button>
-    </div>
-
     <div class="panel">
       <h2>Backup &amp; Restore</h2>
       <p class="empty-state" style="text-align:left; padding:0 0 10px;">
@@ -568,6 +688,23 @@
         <input type="file" id="restoreAllInput" accept=".zip" style="display:none;">
         <span id="backupStatus" class="badge"></span>
       </div>
+    </div>
+    <div class="panel" id="storagePanel">
+      <h2>Storage</h2>
+      <p id="storageSummary" class="empty-state" style="text-align:left; padding:0 0 10px;" aria-live="polite">Checking…</p>
+      <div class="row wrap">
+        <button id="storageCleanBtn">🧹 Free unused space</button>
+        <button id="storageCheckBtn">🔍 Check audio integrity</button>
+        <span id="storageStatus" class="badge" role="status"></span>
+      </div>
+    </div>
+    <div class="panel" id="compatibilityPanel">
+      <div class="row wrap" style="justify-content:space-between;align-items:center;">
+        <h2>Browser &amp; Device Compatibility</h2>
+        <button id="compatibilityRefreshBtn" type="button">↻ Refresh check</button>
+      </div>
+      <p class="text-secondary" style="margin:0 0 10px;">Checks the browser APIs used by audio, recording, storage, MIDI and export. Optional APIs are reported separately; unavailable optional features do not block the core studio.</p>
+      <div id="compatibilityReport" aria-live="polite" aria-busy="false"><p class="text-secondary">Open this panel to check the current browser.</p></div>
     </div>
     <div class="panel">
       <h2>Keyboard Shortcuts</h2>
@@ -590,11 +727,12 @@
       <div id="pluginPanelRoot"></div>
     </div>
   </section>
+  </main>
 
 </div>
 
 <div id="singerModeOverlay" class="singer-mode-overlay" style="display:none;">
-  <button id="singerModeCloseBtn" class="icon-btn ghost singer-mode-close" title="Exit singer mode">✕</button>
+  <button id="singerModeCloseBtn" class="icon-btn ghost singer-mode-close" aria-label="Exit singer mode" data-tooltip="Exit singer mode">✕</button>
   <div id="singerModeWakeWarning" class="badge singer-mode-wake-warning" style="display:none;"></div>
   <div class="singer-mode-stack">
     <div id="singerModeCurrent" class="singer-mode-current"></div>
@@ -603,14 +741,21 @@
 </div>
 
 <div class="transport-bar">
-  <div class="transport-inner">
-    <button id="recordBtn" class="icon-btn record" title="Record">●</button>
-    <button id="pauseBtn" class="icon-btn" disabled title="Pause">❚❚</button>
-    <button id="stopBtn" class="icon-btn" disabled title="Stop">■</button>
-    <button id="playBtn" class="icon-btn" title="Play mix">▶</button>
-    <button id="undoBtn" class="ghost" disabled title="Undo">↺</button>
-    <button id="redoBtn" class="ghost" disabled title="Redo">↻</button>
-    <span id="transportTimecode" class="mono" style="margin-left:auto; font-size:13px;">00:00</span>
+  <div class="transport-inner" role="toolbar" aria-label="Transport">
+    <div class="transport-group">
+      <button id="recordBtn" class="icon-btn record" aria-label="Record" data-tooltip="Record" data-shortcut="R">●</button>
+      <button id="pauseBtn" class="icon-btn" disabled aria-label="Pause recording" data-tooltip="Pause recording">❚❚</button>
+      <button id="stopBtn" class="icon-btn" disabled aria-label="Stop" data-tooltip="Stop">■</button>
+      <button id="playBtn" class="icon-btn" aria-label="Play or pause mix" data-tooltip="Play / pause" data-shortcut="Space">▶</button>
+    </div>
+    <div class="transport-group">
+      <button id="undoBtn" class="ghost square-icon" disabled aria-label="Undo" data-tooltip="Undo" data-shortcut="Mod+Z">↺</button>
+      <button id="redoBtn" class="ghost square-icon" disabled aria-label="Redo" data-tooltip="Redo" data-shortcut="Mod+Shift+Z">↻</button>
+    </div>
+    <div class="transport-readout">
+      <span id="transportRecLabel" class="transport-state" role="status">REC</span>
+      <span id="transportTimecode" class="transport-timecode" role="timer" aria-live="off" aria-label="Playback position">00:00</span>
+    </div>
   </div>
 </div>
 

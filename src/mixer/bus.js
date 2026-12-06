@@ -1,4 +1,5 @@
 import { makeId } from '../utils/id.js';
+import { AutomationLane } from './automation.js';
 
 // A Bus is a channel that sits between tracks and the master output.
 // type 'group'  -> tracks route their main (post-fader) signal here instead
@@ -20,12 +21,16 @@ export class Bus {
     this.solo = false;
     // Phase 3: insert effects — plain descriptors, rebuilt live by Mixer.
     this.inserts = [];
+    this.volumeAutomation = new AutomationLane('volume');
+    this.effectAutomation = {};
   }
 
   toJSON() {
     return {
       id: this.id, name: this.name, color: this.color, type: this.type,
-      gainValue: this.gainValue, muted: this.muted, solo: this.solo, inserts: this.inserts
+      gainValue: this.gainValue, muted: this.muted, solo: this.solo, inserts: this.inserts,
+      volumeAutomation: this.volumeAutomation.toJSON(),
+      effectAutomation: Object.fromEntries(Object.entries(this.effectAutomation || {}).map(([key, lane]) => [key, lane.toJSON ? lane.toJSON() : lane]))
     };
   }
 
@@ -33,6 +38,12 @@ export class Bus {
     const bus = new Bus(data);
     Object.assign(bus, data);
     if (!Array.isArray(bus.inserts)) bus.inserts = [];
+    if (!bus.effectAutomation || typeof bus.effectAutomation !== 'object' || Array.isArray(bus.effectAutomation)) bus.effectAutomation = {};
+    for (const [key, lane] of Object.entries(bus.effectAutomation)) if (!(lane instanceof AutomationLane)) bus.effectAutomation[key] = AutomationLane.fromJSON(lane);
+    if (bus.volumeAutomation && !(bus.volumeAutomation instanceof AutomationLane)) {
+      bus.volumeAutomation = AutomationLane.fromJSON(bus.volumeAutomation);
+    }
+    if (!bus.volumeAutomation) bus.volumeAutomation = new AutomationLane('volume');
     return bus;
   }
 }

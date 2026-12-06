@@ -20,10 +20,13 @@ export const instrumentPluginAdapter = {
 
     if (!makeFn && manifest.sandboxedPatch) {
       const { workerSource, build, args } = manifest.sandboxedPatch;
-      const sandbox = createWorkerSandbox(workerSource);
+      const sandbox = createWorkerSandbox(workerSource, {
+        permissions: manifest.grantedPermissions || [],
+        timeoutMs: 5000, maxPending: 2, maxMessageBytes: 256 * 1024
+      });
       let patchData;
       try {
-        patchData = await sandbox.run(args || {});
+        patchData = await sandbox.run(args || {}, { timeoutMs: 5000 });
       } finally {
         sandbox.terminate();
       }

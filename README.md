@@ -40,11 +40,13 @@ sandboxing mechanisms (AudioWorklet + Web Worker — see §1's Phase 11
 entry above for exactly what is and isn't sandboxed).
 
 **Roadmap / honestly not implemented, and why:**
-- **MP3 / AAC / FLAC export** — the browser has no built-in encoder for
-  these. Doing it for real means bundling an encoder library (e.g.
-  [`lamejs`](https://github.com/zhuker/lamejs) for MP3, or a WASM FLAC/AAC
-  encoder). See §6 below for how to wire one in. Buttons for these formats
-  are visibly disabled rather than silently exporting a relabeled WAV.
+- **FLAC export** (and AAC on browsers that cannot record `audio/mp4`) —
+  the browser has no built-in FLAC encoder. Doing it for real means bundling
+  an encoder library (e.g. a WASM FLAC encoder). See §6 below for how to wire
+  one in. The FLAC button is visibly disabled rather than silently exporting
+  a relabeled WAV. **MP3 export is implemented** (real LAME-derived encoding
+  via the vendored `lamejs`, `src/export/mp3.js`); **AAC** is offered only
+  where `MediaRecorder` supports `audio/mp4` (feature-detected at runtime).
 - **AI Noise Cleaner / AI Voice Enhancement / Stem Separation / Harmony
   Generator** — genuine versions of these need a trained model (e.g. a
   TensorFlow.js or ONNX model shipped with the app). Nothing in the Web
@@ -200,9 +202,15 @@ bug (params/bypass work regardless).
   inflate/deflate is exactly the kind of "looks real but might silently
   corrupt data" risk this project avoids). No JSZip, no other library.
 - **Project ZIP export/import** (`projectZip.js`) — packs `project.json`
-  (all mix/timeline/lyrics metadata) plus every track's original audio
-  (byte-for-byte, no re-encoding) into a portable `.rtzip` file. Re-import
-  it from the Projects tab and the whole project is reconstructed.
+  (mix/timeline/lyrics/MIDI metadata, creation/update timestamps, favourite
+  state and project summary) plus every track's audio into a portable `.rtzip`
+  file. Recorded/imported audio is stored byte-for-byte (no re-encoding); audio
+  created inside Reeltape (MIDI/drum bounce, mastering, merge, edited audio) is
+  stored as 16-bit WAV. Clips that share audio (e.g. after a split) share one
+  file. Re-import it from the Projects tab and the whole project is reconstructed.
+  The reader validates ZIP directory counts, local headers, duplicate/unsafe
+  paths, manifest shape and CRC-32. Older `.rtzip` files and older saved projects
+  still open. Implementation: `src/export/projectZip.js` and `src/export/zipReader.js`.
 - **Video export** (`videoExport.js`) — a real WEBM video: an animated
   waveform is actually drawn frame-by-frame to a `<canvas>`, captured as a
   video track (`captureStream`), and muxed with the actual mixdown audio
@@ -230,7 +238,7 @@ bug (params/bypass work regardless).
   feature-detected at runtime and the AAC button is only enabled where
   it's genuinely available — never a relabeled WAV/WebM.
 
-### Phase 8 — Project Management (`src/storage/`)
+### Existing project-management foundation (`src/storage/`; shipped before the current Phase 8 roadmap)
 
 - **Version history** (`projectStore.js`'s `versions` object store) — every
   5 minutes (`autosave.js`'s `saveVersionNow`), a full snapshot of the
@@ -254,16 +262,20 @@ bug (params/bypass work regardless).
   index on `updatedAt` instead of re-sorting in JS.
 - **Backup / Restore all projects** (`backup.js`) — bundles every saved
   project into one outer ZIP, where each project is itself a real,
-  independently-valid `.rtzip` (from Phase 7's `buildProjectZip()`) nested
-  inside. Restoring walks the ZIP's central directory, reads each
-  `.rtzip` back out, and calls `saveProject()` — existing projects with a
-  matching id are overwritten, nothing is silently merged.
-- **Import/Export single project file** — this already existed as Phase
-  7's `.rtzip` export/import; Phase 8 doesn't duplicate it, just reuses it
-  as the unit backups are built from.
-- Everything above still runs entirely on IndexedDB — no server, no
-  account, no upload; a backup ZIP is the only thing that ever leaves the
-  browser, and only when you explicitly download it.
+  independently-valid `.rtzip` nested inside. Restoring validates the backup
+  manifest, verifies each nested archive against its outer CRC-32, checks the
+  project id against the manifest and restores projects independently. Existing
+  projects with a matching id are overwritten, nothing is silently merged.
+- **Import/Export single project file** — the `.rtzip` export/import is the
+  portable unit used by the current Phase 8 Prompt 01 hardening and full backups.
+- Local project creation, saving, history, backup and export still run entirely
+  on IndexedDB and never require an account or subscription. Phase 8 Prompt 02
+  adds a provider-neutral optional cloud-sync coordinator, SHA-256 project
+  snapshots, revision-aware upload/download, a durable offline queue and
+  conflict detection. No cloud provider, account system or backend is enabled
+  by default; cloud transfer starts only when a configured adapter is supplied.
+  Unchanged project snapshots are skipped; this is project-revision incremental
+  sync, not yet binary chunk-level delta transfer.
 
 ### Phase 9 — Mobile Experience (`src/mobile/`)
 
@@ -356,12 +368,11 @@ All real touch handling — Pointer/Touch Events, no gesture library:
   persists to `localStorage` so a plugin you disable stays disabled after
   a reload. Every transition fires a `change` event; `app.js` and the
   Plugin Manager tab both subscribe to it rather than polling.
-- **Three plugin types, zero bespoke UI** (`plugins/adapters/*.js`) —
-  activating an effect/instrument/theme plugin adds it directly into the
-  same `EFFECT_REGISTRY` / `INSTRUMENT_PRESETS` / theme list the built-ins
-  live in (see Phase 3 and `ui/theme.js`). That's what lets a plugin show
-  up in the FX rack's "add effect" dropdown, the MIDI instrument picker,
-  and the theme toggle with no changes to any of that UI code.
+- **Seven plugin types** (`plugins/adapters/*.js`) — Effect, Instrument,
+  Theme, MIDI Processor, Analysis, Utility and UI Extension plugins each
+  use a type-specific adapter/registry. Audio effects, instruments and themes
+  integrate with the existing host registries; the other types expose their
+  documented host workflows.
 - **Real sandboxing, not a label** (`plugins/sandbox/*.js`) — effect
   plugins that need genuine per-sample DSP supply an `AudioWorkletProcessor`,
   loaded into the same isolated `AudioWorkletGlobalScope` Phase 3's own
@@ -378,12 +389,14 @@ All real touch handling — Pointer/Touch Events, no gesture library:
   sandboxed, loaded via a `Blob` URL) versus importing a module from a URL
   via a real dynamic `import()` (**not** sandboxed — full page privileges,
   same trust level as adding any other `<script>`).
-- **Three bundled example plugins** proving the pipeline end-to-end with
-  real audio, not stubs: a Ring Modulator effect (sandboxed AudioWorklet
-  DSP), a Glass Bell instrument (inharmonic partial data computed in a
-  sandboxed Worker, then synthesized with real oscillators), and a Sunset
-  theme (declarative CSS variables — no plugin code executes for a theme
-  at all, so there's no sandbox question for that type).
+- **Seven bundled reference examples** cover all supported types: Ring
+  Modulator effect, Glass Bell instrument, Sunset theme, Octave Transpose
+  MIDI processor, Peak/RMS analysis, Peak Normalize utility, and Plugin
+  Library Inspector UI extension. They are working examples, not stubs.
+- **Developer and diagnostics guide:** see
+  `docs/plugins/THIRD_PARTY_PLUGIN_WORKFLOW.md`,
+  `docs/plugins/examples/README.md`, and the compatibility/performance
+  helpers in `src/plugins/diagnostics.js`.
 
 ---
 
@@ -442,8 +455,43 @@ npm run dev
 ```
 
 This starts Vite's dev server (default `http://localhost:5173`) with hot
-reload. Open it in Chrome, Edge, or Firefox and allow microphone access
-when prompted.
+reload. Open it in Chrome, Edge, or Firefox. The microphone is only
+requested when you start recording (Record, Punch Record, or Monitor) —
+opening projects, playback, the mixer and the MIDI Studio work without it,
+and if microphone access is denied the app says so and keeps everything else
+usable.
+
+### Home (Project Hub)
+
+The app opens on **Home**: continue your most recent project, start from a template
+(Blank, Songwriting, Beat, Keys & Melody — each only sets real state: BPM, landing
+tab, MIDI instrument), search/sort/favourite projects, import a `.rtzip`, and use
+the ⋯ menu on any project to open, rename, duplicate, export, view version
+history or delete it. Listing reads small derived summaries (IndexedDB store
+`projectMeta`, DB v3), never the audio. See `REELTAPE_PROJECT_HUB_AUDIT.md`.
+
+### Design system
+
+All UI colour, type, spacing, radius, elevation and motion values come from
+design tokens (`src/css/variables.css` + `tokens.css`). See
+`REELTAPE_DESIGN_SYSTEM.md`. Run `npm run dev` and open
+`/design-system.html` for a live gallery of every primitive in both themes.
+
+### Tests
+
+```bash
+npm test          # Node's built-in test runner — no extra dependencies
+```
+
+Requires Node.js 22+ (uses `node --test` with a glob). The suite in `tests/`
+covers audio-engine/microphone initialisation, MIDI/drum/sampler and
+generated-audio project persistence (including legacy projects and `.rtzip`
+round trips), HTML escaping, and design-system guardrails (WCAG contrast of
+every token pair in both themes, no raw colours/undefined variables in CSS,
+focus/reduced-motion foundations). `tests/helpers/` holds Web Audio fakes and a test-only loader hook
+for Vite's `?url` imports. Lint (ESLint) and browser smoke tests (Playwright)
+are configured but need their dev dependencies installed first — see
+`REELTAPE_PREMIUM_AUDIT.md` (Phase 0.5) for the exact commands.
 
 > ES modules need to be served over HTTP — opening `index.html` directly
 > via `file://` will not work (browsers block module imports from
@@ -480,6 +528,15 @@ Once served over HTTPS:
 4. `CACHE_VERSION` at the top of `service-worker.js` controls cache
    invalidation — bump it on every release so returning users pick up the
    new build instead of a stale cached one.
+
+
+### Phase 9 Prompt 01 — Professional Audio Export
+
+The mixdown export panel supports real WAV PCM (16/24/32-bit), MP3 via the vendored LAME-derived `lamejs` encoder, and browser-native OGG/Opus, WEBM/Opus and AAC only when `MediaRecorder.isTypeSupported()` confirms the codec. WAV/MP3 support explicit sample-rate conversion and mono/stereo conversion. MP3 bitrate choices are 128–320 kbps. FLAC remains disabled because no verified FLAC encoder is bundled; it is never emitted by renaming another codec.
+
+Optional loudness processing is deliberately labelled **average RMS dBFS**, not LUFS: it applies a whole-file RMS gain target (-14/-16/-18/-20 dBFS). The optional peak ceiling is a hard clip ceiling, not a look-ahead limiter. These controls are not a broadcast EBU R128/ITU-R BS.1770 loudness meter or true-peak limiter. Browser-native MediaRecorder codecs may control their own encoded sample-rate details.
+
+Codec notes: `lamejs` is LGPL-licensed; retain its vendored license/notices when distributing. Native AAC/OGG availability depends on the browser's MediaRecorder implementation. No external or paid codec service is required.
 
 ## 6. Adding FLAC export (optional)
 
@@ -533,3 +590,27 @@ browser codec support.
 Built as a rebuild of the original single-file Reeltape prototype, kept
 feature-for-feature and extended with a proper multi-track mixer, timeline,
 project persistence, and PWA offline support.
+
+## Audio storage architecture (Phase 3, Prompt 03)
+Project records no longer contain audio bytes. Audio is stored as immutable, checksummed, chunked **assets**
+(`audioAssets` + `audioChunks` stores, <= 8 MiB per chunk) and referenced by projects and version snapshots.
+Saves stage and verify assets first and then commit the project record in one small transaction, so a crash
+or quota error can never damage the last saved project. Unchanged audio is never rewritten, versions and
+duplicates share assets, and older projects (inline audio) keep opening and are upgraded lazily in the
+background. The `.rtzip` format is unchanged and independent of the internal layout. Details, the exact
+commit protocol, measured limits and known limitations: `docs/PHASE_3_PROMPT_03_REPORT.md`.
+
+## MIDI Phase 4 Prompt 01 additions
+
+The MIDI Studio now includes Standard MIDI File Type 0/1 import and export (`src/midi/standardMidiFile.js`), channel-aware note metadata, pitch-bend/CC event preservation for supported events, MIDI clip quantize/humanize/transpose/split/duplicate helpers, per-step drum velocity, and persisted sampler-region and synth-envelope settings. Existing `.rtzip` project persistence continues to carry the optional `project.midi` payload; no audio chunk-store schema change is required.
+
+MIDI import reports unsupported SysEx/meta events rather than claiming they were preserved. SMPTE-division MIDI files and some advanced SMF event classes remain unsupported; see `docs/PHASE_4_PROMPT_01_REPORT.md`.
+
+### Accounts and workspaces (optional foundation)
+
+ReelTape remains local-first: creating, saving, importing and exporting local projects does not require an account or subscription. Phase 8 Prompt 03 adds a provider-neutral authentication contract and local workspace/project-library metadata. No authentication provider, remote workspace backend, cloud quota service or remote device-session service is configured by default. Browser storage quota values are estimates, not a cloud plan limit. Local role metadata is not a substitute for server-side authorization.
+
+
+## Phase 8 Prompt 05 — Collaboration Security & Reliability
+
+Added `server/collaborationAuthority.js`, a provider-neutral server-side authority module. The host must supply real token verification and trusted workspace/project membership lookup. The module enforces origin allowlists (when configured), authenticated identity, server-derived roles, project scope, write permissions, bounded frames, rate limits, operation authorization, authoritative sequence numbers, idempotency, bounded replay history, snapshot-required recovery, and client revocation. This is a server integration foundation, not a deployed WebSocket service: no token provider, database membership adapter, or live collaboration backend is configured by default. Local DAW workflows remain independent.
